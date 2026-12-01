@@ -44,11 +44,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.hereip.herelist.resources.Res
+import com.hereip.herelist.resources.boykisser
 import com.hereip.herelist.resources.konata
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
-import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
 
@@ -62,12 +63,80 @@ private val KonataQuotes = listOf(
     "Я тут бегаю, а музыка сама себя не включит!"
 )
 
+private val BoykisserQuotes = listOf(
+    "Ты ведь любишь слушать музыку, да? :3",
+    "MePhone всё проверил на Linux ✨",
+    "Отличный вкус, мур!",
+    "Скроллится гладко, как надо~",
+    "Включай ещё трек, я побежал дальше!",
+    "Linux-сборка одобрена тестером! 🐧"
+)
+
 @Composable
 fun KonataRunnerOverlay(
     visible: Boolean,
     isPlaying: Boolean,
     isForeground: Boolean,
     currentTrackTitle: String?,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    MascotRunnerOverlay(
+        visible = visible,
+        isPlaying = isPlaying,
+        isForeground = isForeground,
+        currentTrackTitle = currentTrackTitle,
+        drawableRes = Res.drawable.konata,
+        quotes = KonataQuotes,
+        contentDescription = "Konata",
+        dismissDescription = "Скрыть Конату",
+        playingReaction = { title -> "О, играет «$title»! 🎧" },
+        startAtEnd = false,
+        initialDirection = 1,
+        onDismiss = onDismiss,
+        modifier = modifier
+    )
+}
+
+@Composable
+fun BoykisserRunnerOverlay(
+    visible: Boolean,
+    isPlaying: Boolean,
+    isForeground: Boolean,
+    currentTrackTitle: String?,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    MascotRunnerOverlay(
+        visible = visible,
+        isPlaying = isPlaying,
+        isForeground = isForeground,
+        currentTrackTitle = currentTrackTitle,
+        drawableRes = Res.drawable.boykisser,
+        quotes = BoykisserQuotes,
+        contentDescription = "Boykisser",
+        dismissDescription = "Скрыть Boykisser",
+        playingReaction = { title -> "Ого, играет «$title»! :3" },
+        startAtEnd = true,
+        initialDirection = -1,
+        onDismiss = onDismiss,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun MascotRunnerOverlay(
+    visible: Boolean,
+    isPlaying: Boolean,
+    isForeground: Boolean,
+    currentTrackTitle: String?,
+    drawableRes: DrawableResource,
+    quotes: List<String>,
+    contentDescription: String,
+    dismissDescription: String,
+    playingReaction: (String) -> String,
+    startAtEnd: Boolean,
+    initialDirection: Int,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -95,8 +164,8 @@ fun KonataRunnerOverlay(
             val speedSlowPx = with(density) { 48.dp.toPx() }
             val speedFastPx = with(density) { 64.dp.toPx() }
 
-            var posX by remember { mutableFloatStateOf(minX) }
-            var direction by remember { mutableIntStateOf(1) }
+            var posX by remember { mutableFloatStateOf(if (startAtEnd) maxX else minX) }
+            var direction by remember { mutableIntStateOf(initialDirection) }
             var stridePhase by remember { mutableFloatStateOf(0f) }
             var quoteIndex by remember { mutableIntStateOf(0) }
             var customReaction by remember { mutableStateOf<String?>(null) }
@@ -133,17 +202,17 @@ fun KonataRunnerOverlay(
                 while (isActive) {
                     delay(4500)
                     customReaction = null
-                    quoteIndex = (quoteIndex + 1) % KonataQuotes.size
+                    quoteIndex = (quoteIndex + 1) % quotes.size
                 }
             }
 
             LaunchedEffect(currentTrackTitle, isPlaying) {
                 if (visible && isPlaying && !currentTrackTitle.isNullOrBlank()) {
-                    customReaction = "О, играет «$currentTrackTitle»! 🎧"
+                    customReaction = playingReaction(currentTrackTitle)
                 }
             }
 
-            val displayedQuote = customReaction ?: KonataQuotes[quoteIndex]
+            val displayedQuote = customReaction ?: quotes[quoteIndex]
 
             // Speech bubble reads posX solely inside graphicsLayer (zero 60fps recompositions)
             Surface(
@@ -174,7 +243,7 @@ fun KonataRunnerOverlay(
                     )
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = "Скрыть Конату",
+                        contentDescription = dismissDescription,
                         tint = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.75f),
                         modifier = Modifier
                             .size(16.dp)
@@ -198,12 +267,12 @@ fun KonataRunnerOverlay(
                         indication = null
                     ) {
                         customReaction = null
-                        quoteIndex = (quoteIndex + 1) % KonataQuotes.size
+                        quoteIndex = (quoteIndex + 1) % quotes.size
                     }
             ) {
                 Image(
-                    painter = painterResource(Res.drawable.konata),
-                    contentDescription = "Konata",
+                    painter = painterResource(drawableRes),
+                    contentDescription = contentDescription,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .size(spriteSizeDp)

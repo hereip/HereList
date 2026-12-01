@@ -25,7 +25,8 @@ data class PersistedAppState(
     val listeningHistory: List<ListeningEvent> = emptyList(),
     val downloadedTracks: List<DownloadedTrack> = emptyList(),
     val localPlaylists: List<UserPlaylist> = emptyList(),
-    val konataActive: Boolean = false
+    val konataActive: Boolean = false,
+    val boykisserActive: Boolean = false
 )
 
 expect object PlatformStateStore {

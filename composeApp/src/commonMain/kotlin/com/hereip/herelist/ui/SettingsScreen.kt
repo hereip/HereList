@@ -107,7 +107,9 @@ fun SettingsScreen(
     focusSection: SettingsFocusSection,
     wallpaperPaletteAvailable: Boolean,
     konataActive: Boolean,
+    boykisserActive: Boolean,
     onDeveloperTap: () -> Unit,
+    onMePhoneTap: () -> Unit,
     onUpdateSettings: (AppSettings) -> Unit,
     onSignInClick: () -> Unit,
     onRefreshAccount: () -> Unit,
@@ -1067,6 +1069,76 @@ fun SettingsScreen(
                             }
                         }
 
+                        // MePhone card + 5-tap Boykisser Easter Egg!
+                        Card(
+                            onClick = onMePhoneTap,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(26.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(20.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(16.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(64.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.secondary),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "MP",
+                                        style = MaterialTheme.typography.headlineSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = MaterialTheme.colorScheme.onSecondary
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "MePhone",
+                                            style = MaterialTheme.typography.headlineSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(50),
+                                            color = MaterialTheme.colorScheme.tertiaryContainer
+                                        ) {
+                                            Text(
+                                                text = "Разработчик",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = "Тестер Linux-сборок",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (boykisserActive) {
+                                        Text(
+                                            text = "★ Boykisser бегает по экрану!",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.secondary,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         SettingsSectionCard(
                             title = "Социальные сети HereIP",
                             icon = Icons.Rounded.Code
@@ -1090,7 +1162,7 @@ fun SettingsScreen(
                             icon = Icons.Rounded.AutoAwesome
                         ) {
                             Text(
-                                text = "HereList • Версия 0.3.0 • Лицензия MIT",
+                                text = "HereList • Версия 1.0.1 • Лицензия MIT",
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold
                             )

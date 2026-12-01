@@ -84,6 +84,7 @@ import com.hereip.herelist.theme.Md3ExpressiveBackdrop
 import com.hereip.herelist.theme.Md3PaletteGenerator
 import com.hereip.herelist.theme.isPlatformSystemInDarkTheme
 import com.hereip.herelist.theme.rememberPlatformWallpaperColorScheme
+import com.hereip.herelist.ui.BoykisserRunnerOverlay
 import com.hereip.herelist.ui.BrowseCollectionSheet
 import com.hereip.herelist.ui.FullScreenPlayerSheet
 import com.hereip.herelist.ui.HomeScreen
@@ -120,7 +121,9 @@ fun App() {
     var showYouTubeSignIn by remember { mutableStateOf(false) }
     var isRefreshingAccount by remember { mutableStateOf(false) }
     var developerTapCount by remember { mutableIntStateOf(0) }
+    var mePhoneTapCount by remember { mutableIntStateOf(0) }
     val konataActive = persistedState.konataActive
+    val boykisserActive = persistedState.boykisserActive
     var downloadingCollectionIds by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     var homeFeed by remember { mutableStateOf(HomeFeedData()) }
@@ -696,6 +699,7 @@ fun App() {
                                         focusSection = settingsFocusSection,
                                         wallpaperPaletteAvailable = wallpaperColorScheme != null,
                                         konataActive = konataActive,
+                                        boykisserActive = boykisserActive,
                                         onDeveloperTap = {
                                             developerTapCount += 1
                                             if (developerTapCount >= 5) {
@@ -705,6 +709,19 @@ fun App() {
                                                 scope.launch {
                                                     snackbarHostState.showSnackbar(
                                                         if (nextKonata) "Пасхалка: Коната вышла погулять!" else "Коната пошла спать"
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        onMePhoneTap = {
+                                            mePhoneTapCount += 1
+                                            if (mePhoneTapCount >= 5) {
+                                                mePhoneTapCount = 0
+                                                val nextBoykisser = !persistedState.boykisserActive
+                                                commitState { it.copy(boykisserActive = nextBoykisser) }
+                                                scope.launch {
+                                                    snackbarHostState.showSnackbar(
+                                                        if (nextBoykisser) "Пасхалка: Boykisser вышел погулять!" else "Boykisser пошёл спать"
                                                     )
                                                 }
                                             }
@@ -801,6 +818,17 @@ fun App() {
                     isForeground = isAppInForeground,
                     currentTrackTitle = playerController.currentTrack?.title,
                     onDismiss = { commitState { it.copy(konataActive = false) } },
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(bottom = if (showMiniPlayer) 72.dp else 8.dp)
+                )
+
+                BoykisserRunnerOverlay(
+                    visible = boykisserActive && !showOnboardingWizard,
+                    isPlaying = playerController.isPlaying,
+                    isForeground = isAppInForeground,
+                    currentTrackTitle = playerController.currentTrack?.title,
+                    onDismiss = { commitState { it.copy(boykisserActive = false) } },
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .padding(bottom = if (showMiniPlayer) 72.dp else 8.dp)

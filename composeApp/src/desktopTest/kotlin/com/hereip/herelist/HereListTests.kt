@@ -497,6 +497,7 @@ class HereListTests {
         }
         val original = PersistedAppState(
             konataActive = true,
+            boykisserActive = true,
             settings = com.hereip.herelist.settings.AppSettings(
                 player = PlayerSettings(openPlayerOnTrackStart = true)
             )
@@ -504,6 +505,7 @@ class HereListTests {
         val encoded = json.encodeToString(original)
         val decoded = json.decodeFromString<PersistedAppState>(encoded)
         assertTrue(decoded.konataActive)
+        assertTrue(decoded.boykisserActive)
         assertTrue(decoded.settings.player.openPlayerOnTrackStart)
     }
 

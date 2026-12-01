@@ -41,7 +41,7 @@ compose.desktop {
                     targetFormats(TargetFormat.Dmg)
             }
             packageName = "HereList"
-            packageVersion = "1.0.0"
+            packageVersion = "1.0.1"
             description = "HereList - YouTube Music Client"
             vendor = "HereIP"
             modules(
