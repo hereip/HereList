@@ -52,9 +52,15 @@ actual fun refreshDesktopMatugenPalette() {
 }
 
 actual fun openExternalUrl(url: String) {
-    runCatching {
-        if (Desktop.isDesktopSupported()) {
+    val openedDesktop = runCatching {
+        if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
             Desktop.getDesktop().browse(URI(url))
+            true
+        } else {
+            false
         }
+    }.getOrDefault(false)
+    if (!openedDesktop && System.getProperty("os.name").orEmpty().contains("Linux", ignoreCase = true)) {
+        runCatching { ProcessBuilder("xdg-open", url).start() }
     }
 }

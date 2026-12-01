@@ -44,16 +44,28 @@ HereList — единое кроссплатформенное приложен�
 .\gradlew.bat :androidApp:assembleRelease
 ```
 
-### Windows (ПК-версия)
+### Windows и Linux (ПК-версия)
 
 Запуск из исходников или сборка дистрибутива:
 
 ```powershell
+# Запуск из исходников
 .\gradlew.bat :desktopApp:run
-.\gradlew.bat :desktopApp:packageReleaseDistributionForCurrentOS
+
+# Windows: портативная папка и установщики (.exe, .msi)
+.\gradlew.bat :desktopApp:createReleaseDistributable :desktopApp:packageReleaseDistributionForCurrentOS
+
+# Linux (сборка fat JAR с Linux x64 Skiko, работает и на Windows)
+.\gradlew.bat :desktopApp:packageReleaseUberJarForCurrentOS -PdesktopTarget=linux-x64
 ```
 
-Для воспроизведения музыки в Windows-версии требуется `ffmpeg`/`ffplay` (например, `winget install Gyan.FFmpeg`).
+Нативной сборкой непосредственно под Linux (`.deb` / `AppImage`) можно собрать командой:
+
+```bash
+./gradlew :desktopApp:createReleaseDistributable :desktopApp:packageReleaseDistributionForCurrentOS
+```
+
+Для воспроизведения музыки на Windows и Linux требуется `ffmpeg`/`ffplay` (`winget install Gyan.FFmpeg` на Windows или `sudo apt install ffmpeg` на Ubuntu/Debian). Для запуска `HereList-Linux-x64.jar` на Linux требуется Java 17+.
 
 ### Тесты
 

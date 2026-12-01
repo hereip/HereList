@@ -10,9 +10,15 @@ kotlin {
     jvmToolchain(17)
 }
 
+val desktopTarget = providers.gradleProperty("desktopTarget").orNull
+
 dependencies {
     implementation(project(":composeApp"))
-    implementation(compose.desktop.currentOs)
+    when (desktopTarget) {
+        "linux-x64" -> implementation(compose.desktop.linux_x64)
+        "linux-arm64" -> implementation(compose.desktop.linux_arm64)
+        else -> implementation(compose.desktop.currentOs)
+    }
 }
 
 compose.desktop {
@@ -25,7 +31,15 @@ compose.desktop {
         }
 
         nativeDistributions {
-            targetFormats(TargetFormat.Exe, TargetFormat.Msi)
+            val hostOs = System.getProperty("os.name").orEmpty()
+            when {
+                hostOs.contains("Windows", ignoreCase = true) ->
+                    targetFormats(TargetFormat.Exe, TargetFormat.Msi)
+                hostOs.contains("Linux", ignoreCase = true) ->
+                    targetFormats(TargetFormat.Deb, TargetFormat.AppImage)
+                else ->
+                    targetFormats(TargetFormat.Dmg)
+            }
             packageName = "HereList"
             packageVersion = "1.0.0"
             description = "HereList - YouTube Music Client"
@@ -41,6 +55,9 @@ compose.desktop {
             windows {
                 iconFile.set(project.file("icons/HereList.ico"))
                 menu = true
+                shortcut = true
+            }
+            linux {
                 shortcut = true
             }
         }

@@ -178,6 +178,30 @@ internal class DesktopWebViewSignInSession {
         private val json = Json { ignoreUnknownKeys = true }
 
         internal fun findWebViewHostExecutable(): String? {
+            val isWindows = System.getProperty("os.name").orEmpty().contains("Windows", ignoreCase = true)
+            if (!isWindows) {
+                val linuxPaths = listOf(
+                    "/usr/bin/chromium",
+                    "/usr/bin/chromium-browser",
+                    "/usr/bin/google-chrome",
+                    "/usr/bin/brave-browser",
+                    "/usr/bin/microsoft-edge",
+                    "/snap/bin/chromium",
+                    "/run/current-system/sw/bin/chromium",
+                    "/run/current-system/sw/bin/google-chrome",
+                    "/run/current-system/sw/bin/brave"
+                )
+                linuxPaths.firstOrNull { File(it).isFile }?.let { return it }
+                val pathDirs = System.getenv("PATH").orEmpty().split(File.pathSeparator).filter { it.isNotBlank() }
+                val names = listOf("chromium", "chromium-browser", "google-chrome", "brave-browser", "microsoft-edge")
+                for (dir in pathDirs) {
+                    for (name in names) {
+                        val candidate = File(dir, name)
+                        if (candidate.isFile && candidate.canExecute()) return candidate.absolutePath
+                    }
+                }
+                return null
+            }
             val programFiles = System.getenv("ProgramFiles").orEmpty()
             val programFilesX86 = System.getenv("ProgramFiles(x86)").orEmpty()
             val localAppData = System.getenv("LOCALAPPDATA").orEmpty()
