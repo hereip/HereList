@@ -277,6 +277,15 @@ class HereListTests {
             assertTrue(sawCustomHeaders.get(), "Expected proxy to forward exact stream headers")
             assertTrue(sawRangeResume.get(), "Expected proxy to recover dropped transfer via Range resume")
 
+            // Rapidly restart worker via volume/seek changes and verify no stale worker corrupts state
+            player.setVolume(0.6f)
+            player.seekTo(1200L)
+            Thread.sleep(600)
+            val afterRestartSnap = player.snapshot()
+            assertTrue(afterRestartSnap.isPlaying, "Expected playback to remain active after restart: ${afterRestartSnap.statusMessage}")
+            assertTrue(afterRestartSnap.positionMs >= 1500L, "Expected position to advance after seek, got ${afterRestartSnap.positionMs}")
+            assertFalse(afterRestartSnap.statusMessage.contains("Ошибка"), "Did not expect false stream error: ${afterRestartSnap.statusMessage}")
+
             // Verify HTTP 403 upstream rejection is surfaced cleanly instead of silent completion
             val forbiddenTrack = testTrack.copy(id = "proxy-test-403")
             player.loadStreamUrl(

@@ -3,6 +3,7 @@ package com.hereip.herelist.player
 import com.hereip.herelist.data.Track
 import com.hereip.herelist.settings.EqPreset
 import java.io.File
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 
 actual fun createPlatformAudioPlayer(): PlatformAudioPlayer = DesktopPlatformAudioPlayer()
@@ -23,6 +24,7 @@ private class DesktopPlatformAudioPlayer : PlatformAudioPlayer {
     @Volatile private var speed: Float = 1.0f
     @Volatile private var eqPreset: EqPreset = EqPreset.FLAT
 
+    private val workerGeneration = AtomicLong(0L)
     private var workerThread: Thread? = null
     private var ffplayProcess: Process? = null
     private val ffplayExecutable: String? by lazy { resolveFfplayExecutable() }
@@ -131,6 +133,7 @@ private class DesktopPlatformAudioPlayer : PlatformAudioPlayer {
 
     private fun startWorker() {
         stopPlaybackWorkers()
+        val myGen = workerGeneration.incrementAndGet()
         val track = currentTrack ?: return
         val streamUrl = currentStreamUrl ?: return
         val exe = ffplayExecutable ?: return
@@ -141,11 +144,19 @@ private class DesktopPlatformAudioPlayer : PlatformAudioPlayer {
             streamUrl
         }
 
+        statusMessage = if (streamUrl.startsWith("file:", ignoreCase = true)) {
+            "Офлайн • сохранённый трек"
+        } else {
+            "Поток YouTube Music (ffplay)"
+        }
+
         val startSec = positionMs / 1000.0
         val volInt = (volume * 100).toInt().coerceIn(0, 100)
         val args = mutableListOf(
             exe,
             "-nodisp",
+            "-nostats",
+            "-hide_banner",
             "-autoexit",
             "-loglevel", "error"
         )
@@ -216,7 +227,7 @@ private class DesktopPlatformAudioPlayer : PlatformAudioPlayer {
 
         workerThread = thread(start = true, isDaemon = true, name = "HereListFfplayTracker") {
             var lastTickNs = System.nanoTime()
-            while (isPlayingState && proc.isAlive && !Thread.currentThread().isInterrupted) {
+            while (workerGeneration.get() == myGen && isPlayingState && proc.isAlive && !Thread.currentThread().isInterrupted) {
                 val nowNs = System.nanoTime()
                 val elapsedMs = ((nowNs - lastTickNs) / 1_000_000.0 * speed).toLong()
                 lastTickNs = nowNs
@@ -229,30 +240,45 @@ private class DesktopPlatformAudioPlayer : PlatformAudioPlayer {
                     durationMs = positionMs + 1000L
                 }
                 if (hasKnownDuration && positionMs >= durationMs) {
-                    isPlayingState = false
-                    completedTrackId = track.id
+                    if (workerGeneration.get() == myGen) {
+                        isPlayingState = false
+                        completedTrackId = track.id
+                    }
                     break
                 }
-                runCatching { Thread.sleep(50) }
+                try {
+                    Thread.sleep(50)
+                } catch (_: InterruptedException) {
+                    break
+                }
+            }
+            if (workerGeneration.get() != myGen) {
+                return@thread
             }
             if (!proc.isAlive && isPlayingState) {
                 val code = runCatching { proc.exitValue() }.getOrDefault(-1)
+                val proxyErr = DesktopStreamProxy.lastErrorFor(playbackTargetUrl).orEmpty()
+                val rawErrText = outputHolder.toString()
+                    .replace(Regex("\u001B\\[[0-9;?]*[A-Za-z]"), "")
+                    .replace("\r", "\n")
+                    .lines()
+                    .map { it.trim() }
+                    .lastOrNull { it.isNotEmpty() }
+                    .orEmpty()
                 val finishedNaturally = if (hasKnownDuration) {
-                    durationMs > 0L && positionMs >= durationMs - 2500L && positionMs > 1500L
+                    code == 0 && (positionMs >= durationMs - 2500L || (rawErrText.isEmpty() && proxyErr.isEmpty())) && positionMs > 1500L
                 } else {
                     code == 0 && positionMs > 1500L
                 }
-                if (finishedNaturally && code == 0) {
+                if (finishedNaturally) {
                     if (!hasKnownDuration) durationMs = positionMs
                     isPlayingState = false
                     completedTrackId = track.id
                 } else {
                     isPlayingState = false
-                    val proxyErr = DesktopStreamProxy.lastErrorFor(playbackTargetUrl).orEmpty()
-                    val errText = outputHolder.toString().trim().lines().lastOrNull().orEmpty()
                     val detail = when {
                         proxyErr.isNotEmpty() -> proxyErr
-                        errText.isNotEmpty() -> errText
+                        rawErrText.isNotEmpty() -> rawErrText
                         else -> ""
                     }
                     statusMessage = if (detail.isNotEmpty()) {
@@ -266,6 +292,7 @@ private class DesktopPlatformAudioPlayer : PlatformAudioPlayer {
     }
 
     private fun stopPlaybackWorkers() {
+        workerGeneration.incrementAndGet()
         workerThread?.interrupt()
         workerThread = null
         ffplayProcess?.destroyForcibly()
