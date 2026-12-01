@@ -15,6 +15,7 @@ private class DesktopPlatformAudioPlayer : PlatformAudioPlayer {
     @Volatile private var isPlayingState: Boolean = false
     @Volatile private var positionMs: Long = 0L
     @Volatile private var durationMs: Long = 0L
+    @Volatile private var hasKnownDuration: Boolean = false
     @Volatile private var completedTrackId: String? = null
     @Volatile private var statusMessage: String = "Выберите трек"
 
@@ -38,6 +39,7 @@ private class DesktopPlatformAudioPlayer : PlatformAudioPlayer {
         currentStreamHeaders = headers
         completedTrackId = null
         positionMs = 0L
+        hasKnownDuration = track.durationMs > 0L
         durationMs = track.durationMs.coerceAtLeast(1000L)
         statusMessage = if (ffplayExecutable != null) {
             "Поток YouTube Music (ffplay)"
@@ -218,8 +220,15 @@ private class DesktopPlatformAudioPlayer : PlatformAudioPlayer {
                 val nowNs = System.nanoTime()
                 val elapsedMs = ((nowNs - lastTickNs) / 1_000_000.0 * speed).toLong()
                 lastTickNs = nowNs
-                positionMs = (positionMs + elapsedMs).coerceAtMost(durationMs)
-                if (positionMs >= durationMs) {
+                positionMs = if (hasKnownDuration) {
+                    (positionMs + elapsedMs).coerceAtMost(durationMs)
+                } else {
+                    positionMs + elapsedMs
+                }
+                if (!hasKnownDuration && positionMs + 1000L > durationMs) {
+                    durationMs = positionMs + 1000L
+                }
+                if (hasKnownDuration && positionMs >= durationMs) {
                     isPlayingState = false
                     completedTrackId = track.id
                     break
@@ -228,8 +237,13 @@ private class DesktopPlatformAudioPlayer : PlatformAudioPlayer {
             }
             if (!proc.isAlive && isPlayingState) {
                 val code = runCatching { proc.exitValue() }.getOrDefault(-1)
-                val finishedNaturally = durationMs > 0L && positionMs >= durationMs - 2500L && positionMs > 1500L
+                val finishedNaturally = if (hasKnownDuration) {
+                    durationMs > 0L && positionMs >= durationMs - 2500L && positionMs > 1500L
+                } else {
+                    code == 0 && positionMs > 1500L
+                }
                 if (finishedNaturally && code == 0) {
+                    if (!hasKnownDuration) durationMs = positionMs
                     isPlayingState = false
                     completedTrackId = track.id
                 } else {

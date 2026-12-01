@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,9 +17,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.AccountCircle
@@ -44,6 +50,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,6 +66,77 @@ import com.hereip.herelist.auth.YouTubeAccountSession
 import com.hereip.herelist.data.HomeCardItem
 import com.hereip.herelist.data.Track
 import com.hereip.herelist.network.rememberNetworkImage
+import com.hereip.herelist.platform.isAndroidPlatform
+import kotlinx.coroutines.launch
+
+/**
+ * Horizontal list of filter chips/cards with optional scroll arrows.
+ * On wide (desktop/tablet) layouts the mouse lacks swipe gestures, so we expose
+ * explicit left/right buttons; on phones the row simply scrolls by touch.
+ */
+@Composable
+fun ChipRowWithArrows(
+    showArrows: Boolean,
+    modifier: Modifier = Modifier,
+    content: LazyListScope.() -> Unit
+) {
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+
+    fun scrollBackward() {
+        val step = (listState.layoutInfo.viewportSize.width * 0.65f).coerceAtLeast(180f)
+        scope.launch {
+            listState.animateScrollBy(-step)
+        }
+    }
+
+    fun scrollForward() {
+        val step = (listState.layoutInfo.viewportSize.width * 0.65f).coerceAtLeast(180f)
+        scope.launch {
+            listState.animateScrollBy(step)
+        }
+    }
+
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (showArrows) {
+            FilledTonalIconButton(
+                onClick = ::scrollBackward,
+                enabled = listState.canScrollBackward,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                    contentDescription = "Прокрутить влево"
+                )
+            }
+            Spacer(Modifier.width(6.dp))
+        }
+
+        LazyRow(
+            state = listState,
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            content = content
+        )
+
+        if (showArrows) {
+            Spacer(Modifier.width(6.dp))
+            FilledTonalIconButton(
+                onClick = ::scrollForward,
+                enabled = listState.canScrollForward,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = "Прокрутить вправо"
+                )
+            }
+        }
+    }
+}
 
 @Composable
 fun TrackArtwork(
@@ -249,6 +327,12 @@ fun HomeMediaCard(
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.elevatedCardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.90f)
+        ),
+        elevation = CardDefaults.elevatedCardElevation(
+            defaultElevation = if (isAndroidPlatform) 1.dp else 0.dp,
+            pressedElevation = if (isAndroidPlatform) 1.dp else 0.dp,
+            focusedElevation = if (isAndroidPlatform) 1.dp else 0.dp,
+            hoveredElevation = if (isAndroidPlatform) 2.dp else 0.dp
         )
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
@@ -319,16 +403,20 @@ fun AccountStatusCard(
     onSignInClick: () -> Unit,
     onRefreshClick: () -> Unit,
     onSignOutClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow.copy(
+        alpha = if (isAndroidPlatform) 0.88f else 0.96f
+    )
 ) {
     val avatarBitmap = rememberNetworkImage(session.avatarUrl)
 
-    ElevatedCard(
+    Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.elevatedCardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.88f)
-        )
+        color = containerColor,
+        shadowElevation = 0.dp,
+        tonalElevation = if (isAndroidPlatform) 1.dp else 0.dp,
+        border = null
     ) {
         Row(
             modifier = Modifier

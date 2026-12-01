@@ -6,6 +6,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -42,6 +45,7 @@ import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
@@ -76,6 +80,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -198,10 +203,21 @@ fun MiniPlayer(
                             contentColor = MaterialTheme.colorScheme.onPrimary
                         )
                     ) {
-                        Icon(
-                            imageVector = if (controller.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (controller.isPlaying) "Пауза" else "Воспроизвести"
-                        )
+                        when {
+                            controller.isResolvingStream -> CircularProgressIndicator(
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            controller.hasError -> Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Повторить попытку"
+                            )
+                            else -> Icon(
+                                imageVector = if (controller.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = if (controller.isPlaying) "Пауза" else "Воспроизвести"
+                            )
+                        }
                     }
 
                     Spacer(Modifier.width(6.dp))
@@ -240,10 +256,24 @@ fun FullScreenPlayerSheet(
     var playerTab by remember { mutableIntStateOf(0) } // 0 = Плеер, 1 = Текст, 2 = Очередь
     var sliderDragging by remember { mutableStateOf(false) }
     var dragPositionMs by remember { mutableStateOf(0L) }
+    val sliderInteractionSource = remember { MutableInteractionSource() }
+    val isSliderPressed by sliderInteractionSource.collectIsPressedAsState()
+    val isSliderDragged by sliderInteractionSource.collectIsDraggedAsState()
     var showSpeedMenu by remember { mutableStateOf(false) }
     var showEqMenu by remember { mutableStateOf(false) }
     var showSleepMenu by remember { mutableStateOf(false) }
     var showAudioSettingsSheet by remember { mutableStateOf(false) }
+
+    LaunchedEffect(track?.id) {
+        sliderDragging = false
+    }
+
+    LaunchedEffect(isSliderPressed, isSliderDragged, sliderDragging) {
+        if (sliderDragging && !isSliderPressed && !isSliderDragged) {
+            kotlinx.coroutines.delay(150)
+            sliderDragging = false
+        }
+    }
 
     val trackPrimary = track?.paletteColors?.firstOrNull()?.let { Color(it) }
         ?: MaterialTheme.colorScheme.primaryContainer
@@ -332,19 +362,22 @@ fun FullScreenPlayerSheet(
                 ) {
                     when (playerTab) {
                         0 -> {
-                            Column(
-                                modifier = Modifier.fillMaxSize(),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center
-                            ) {
-                                TrackArtwork(
-                                    track = track,
-                                    size = 240.dp,
-                                    cornerRadius = 32.dp,
-                                    isPlaying = controller.isPlaying
-                                )
+                            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                                val isCompactHeight = maxHeight < 340.dp
+                                val artworkSize = if (isCompactHeight) 164.dp else 240.dp
+                                Column(
+                                    modifier = Modifier.fillMaxSize(),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    TrackArtwork(
+                                        track = track,
+                                        size = artworkSize,
+                                        cornerRadius = 32.dp,
+                                        isPlaying = controller.isPlaying
+                                    )
 
-                                Spacer(Modifier.height(22.dp))
+                                    Spacer(Modifier.height(if (isCompactHeight) 12.dp else 22.dp))
 
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -408,14 +441,15 @@ fun FullScreenPlayerSheet(
                                     shape = RoundedCornerShape(50),
                                     color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f)
                                 ) {
-                                    Text(
-                                        text = controller.statusMessage,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                    )
+                                        Text(
+                                            text = controller.statusMessage,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -469,6 +503,7 @@ fun FullScreenPlayerSheet(
                 ) {
                     Slider(
                         value = (displayPosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f),
+                        interactionSource = sliderInteractionSource,
                         onValueChange = { frac ->
                             sliderDragging = true
                             dragPositionMs = (frac * durationMs).toLong()
@@ -502,10 +537,10 @@ fun FullScreenPlayerSheet(
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(onClick = { controller.toggleShuffle() }) {
+                        IconButton(onClick = { controller.shuffleQueueFromCurrent() }) {
                             Icon(
                                 imageVector = Icons.Rounded.Shuffle,
-                                contentDescription = "Перемешать",
+                                contentDescription = "Перемешать с текущего",
                                 tint = if (controller.shuffleEnabled) {
                                     MaterialTheme.colorScheme.primary
                                 } else {
@@ -526,15 +561,30 @@ fun FullScreenPlayerSheet(
                                 .size(72.dp)
                                 .clip(RoundedCornerShape(playButtonCorner))
                                 .background(MaterialTheme.colorScheme.primary)
-                                .clickable { controller.togglePlayPause() },
+                                .clickable {
+                                    controller.togglePlayPause()
+                                },
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = if (controller.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = if (controller.isPlaying) "Пауза" else "Играть",
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(34.dp)
-                            )
+                            when {
+                                controller.isResolvingStream -> CircularProgressIndicator(
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    strokeWidth = 3.dp,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                                controller.hasError -> Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = "Повторить попытку",
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(34.dp)
+                                )
+                                else -> Icon(
+                                    imageVector = if (controller.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = if (controller.isPlaying) "Пауза" else "Играть",
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(34.dp)
+                                )
+                            }
                         }
 
                         FilledTonalIconButton(

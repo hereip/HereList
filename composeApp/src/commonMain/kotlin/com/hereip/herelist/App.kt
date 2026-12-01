@@ -120,7 +120,8 @@ fun App() {
     var showYouTubeSignIn by remember { mutableStateOf(false) }
     var isRefreshingAccount by remember { mutableStateOf(false) }
     var developerTapCount by remember { mutableIntStateOf(0) }
-    var konataActive by remember { mutableStateOf(false) }
+    val konataActive = persistedState.konataActive
+    var downloadingCollectionIds by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     var homeFeed by remember { mutableStateOf(HomeFeedData()) }
     var userPlaylists by remember { mutableStateOf<List<HomeCardItem>>(emptyList()) }
@@ -304,6 +305,77 @@ fun App() {
         )
     }
 
+    fun handleDownloadAll(tracks: List<Track>) {
+        if (tracks.isEmpty()) {
+            scope.launch { snackbarHostState.showSnackbar("В этой подборке нет треков для скачивания") }
+            return
+        }
+
+        val missing = tracks.distinctBy { it.id }.filter { track ->
+            track.id !in offlineDownloadManager.downloadingIds &&
+                persistedState.downloadedTracks.none { entry ->
+                    entry.track.id == track.id && PlatformOfflineStorage.exists(entry.localFilePath)
+                }
+        }
+
+        if (missing.isEmpty()) {
+            scope.launch { snackbarHostState.showSnackbar("Все треки этой подборки уже скачаны") }
+            return
+        }
+
+        scope.launch {
+            snackbarHostState.showSnackbar("Начинаю скачивание: ${missing.size} ${formatTrackWord(missing.size)}")
+        }
+
+        offlineDownloadManager.downloadTracks(
+            tracks = missing,
+            session = persistedState.accountSession,
+            quality = persistedState.settings.player.audioQuality,
+            onComplete = { downloaded ->
+                commitState { st ->
+                    val filtered = st.downloadedTracks.filterNot { it.track.id == downloaded.track.id }
+                    st.copy(downloadedTracks = listOf(downloaded) + filtered)
+                }
+            },
+            onFinished = { successes, failures ->
+                val message = when {
+                    failures == 0 -> "Скачано: $successes ${formatTrackWord(successes)}"
+                    successes == 0 -> "Не удалось скачать: $failures ${formatTrackWord(failures)}"
+                    else -> "Скачано: $successes, ошибок: $failures"
+                }
+                scope.launch { snackbarHostState.showSnackbar(message) }
+            }
+        )
+    }
+
+    fun startPlayback(track: Track, sourceQueue: List<Track>) {
+        playerController.playTrack(track, sourceQueue)
+        if (persistedState.settings.player.openPlayerOnTrackStart) {
+            showPlayerSheet = true
+        }
+    }
+
+    fun handleDownloadCollectionCard(card: HomeCardItem) {
+        val browseId = card.browseId ?: return
+        if (card.id in downloadingCollectionIds) return
+        downloadingCollectionIds = downloadingCollectionIds + card.id
+        scope.launch {
+            YouTubeMusicClient.fetchBrowseCollection(
+                browseId = browseId,
+                params = card.browseParams,
+                fallbackTitle = card.title,
+                fallbackSubtitle = card.subtitle,
+                fallbackThumb = card.thumbnailUrl,
+                session = persistedState.accountSession
+            ).onSuccess { data ->
+                handleDownloadAll(data.tracks)
+            }.onFailure { err ->
+                snackbarHostState.showSnackbar("Не удалось загрузить плейлист: ${err.message}")
+            }
+            downloadingCollectionIds = downloadingCollectionIds - card.id
+        }
+    }
+
     fun openHomeCard(card: HomeCardItem) {
         val watchId = card.watchVideoId
         if (!watchId.isNullOrBlank()) {
@@ -317,7 +389,7 @@ fun App() {
                 thumbnailUrl = card.thumbnailUrl,
                 paletteColors = card.paletteColors
             )
-            playerController.playTrack(singleTrack, listOf(singleTrack))
+            startPlayback(singleTrack, listOf(singleTrack))
             return
         }
 
@@ -509,7 +581,7 @@ fun App() {
                                         onOpenCard = ::openHomeCard,
                                         onOpenLocalPlaylist = ::openLocalPlaylist,
                                         onCreatePlaylist = { showCreatePlaylistDialog = true },
-                                        onPlayTrack = { track, q -> playerController.playTrack(track, q) },
+                                        onPlayTrack = ::startPlayback,
                                         onToggleFavorite = ::toggleFavorite,
                                         onDownloadOrDelete = ::handleDownloadOrDelete,
                                         onAddToQueue = { track ->
@@ -527,7 +599,7 @@ fun App() {
                                         downloadedIds = downloadedIds,
                                         downloadProgress = offlineDownloadManager.progressByTrackId,
                                         showQueueButton = persistedState.settings.home.showQueueButtonOnTracks,
-                                        onPlayTrack = { track, q -> playerController.playTrack(track, q) },
+                                        onPlayTrack = ::startPlayback,
                                         onToggleFavorite = ::toggleFavorite,
                                         onDownloadOrDelete = ::handleDownloadOrDelete,
                                         onAddToQueue = { track ->
@@ -549,13 +621,16 @@ fun App() {
                                         favoriteIds = favoriteIds,
                                         downloadedIds = downloadedIds,
                                         downloadProgress = offlineDownloadManager.progressByTrackId,
+                                        downloadingCollectionIds = downloadingCollectionIds,
                                         showQueueButton = persistedState.settings.home.showQueueButtonOnTracks,
                                         onCreatePlaylist = { showCreatePlaylistDialog = true },
                                         onOpenCard = ::openHomeCard,
                                         onOpenLocalPlaylist = ::openLocalPlaylist,
-                                        onPlayTrack = { track, q -> playerController.playTrack(track, q) },
+                                        onPlayTrack = ::startPlayback,
                                         onToggleFavorite = ::toggleFavorite,
                                         onDownloadOrDelete = ::handleDownloadOrDelete,
+                                        onDownloadAllTracks = ::handleDownloadAll,
+                                        onDownloadCardCollection = ::handleDownloadCollectionCard,
                                         onAddToQueue = { track ->
                                             playerController.addToQueue(track)
                                             scope.launch { snackbarHostState.showSnackbar("Добавлено в очередь: ${track.title}") }
@@ -567,7 +642,7 @@ fun App() {
                                         listeningHistory = persistedState.listeningHistory,
                                         currentTrack = playerController.currentTrack,
                                         isPlaying = playerController.isPlaying,
-                                        onPlayTrack = { track, q -> playerController.playTrack(track, q) },
+                                        onPlayTrack = ::startPlayback,
                                         onClearStats = {
                                             commitState { st -> st.copy(listeningHistory = emptyList()) }
                                             scope.launch { snackbarHostState.showSnackbar("Статистика прослушиваний очищена") }
@@ -590,9 +665,10 @@ fun App() {
                                         downloadedIds = downloadedIds,
                                         downloadProgress = offlineDownloadManager.progressByTrackId,
                                         showQueueButton = persistedState.settings.home.showQueueButtonOnTracks,
-                                        onPlayTrack = { track, q -> playerController.playTrack(track, q) },
+                                        onPlayTrack = ::startPlayback,
                                         onToggleFavorite = ::toggleFavorite,
                                         onDownloadOrDelete = ::handleDownloadOrDelete,
+                                        onDownloadAll = ::handleDownloadAll,
                                         onAddToQueue = { track ->
                                             playerController.addToQueue(track)
                                             scope.launch { snackbarHostState.showSnackbar("Добавлено в очередь: ${track.title}") }
@@ -617,10 +693,11 @@ fun App() {
                                             developerTapCount += 1
                                             if (developerTapCount >= 5) {
                                                 developerTapCount = 0
-                                                konataActive = !konataActive
+                                                val nextKonata = !persistedState.konataActive
+                                                commitState { it.copy(konataActive = nextKonata) }
                                                 scope.launch {
                                                     snackbarHostState.showSnackbar(
-                                                        if (konataActive) "Пасхалка: Коната вышла погулять!" else "Коната пошла спать"
+                                                        if (nextKonata) "Пасхалка: Коната вышла погулять!" else "Коната пошла спать"
                                                     )
                                                 }
                                             }
@@ -716,7 +793,7 @@ fun App() {
                     isPlaying = playerController.isPlaying,
                     isForeground = isAppInForeground,
                     currentTrackTitle = playerController.currentTrack?.title,
-                    onDismiss = { konataActive = false },
+                    onDismiss = { commitState { it.copy(konataActive = false) } },
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .padding(bottom = if (showMiniPlayer) 72.dp else 8.dp)
@@ -910,6 +987,17 @@ private fun TabIcon(tab: AppTab) {
         AppTab.STATS -> Icons.Rounded.BarChart
     }
     Icon(icon, contentDescription = tab.title)
+}
+
+private fun formatTrackWord(count: Int): String {
+    val mod100 = count % 100
+    val mod10 = count % 10
+    return when {
+        mod100 in 11..14 -> "треков"
+        mod10 == 1 -> "трек"
+        mod10 in 2..4 -> "трека"
+        else -> "треков"
+    }
 }
 
 private fun resolveAppColorScheme(

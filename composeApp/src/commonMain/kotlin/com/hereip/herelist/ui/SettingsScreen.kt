@@ -248,7 +248,12 @@ fun SettingsScreen(
                                 isRefreshing = isRefreshingAccount,
                                 onSignInClick = onSignInClick,
                                 onRefreshClick = onRefreshAccount,
-                                onSignOutClick = onSignOutClick
+                                onSignOutClick = onSignOutClick,
+                                containerColor = if (isAndroidPlatform) {
+                                    MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.88f)
+                                } else {
+                                    Color.Transparent
+                                }
                             )
                             Text(
                                 text = "Серверная доступность потоков и статус подписки определяются вашим аккаунтом на серверах Google. Все визуальные и плеерные возможности работают локально.",
@@ -533,6 +538,19 @@ fun SettingsScreen(
                                 text = settings.player.audioQuality.subtitle,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                            SettingsSwitchRow(
+                                title = "Открывать плеер при включении трека",
+                                subtitle = "Автоматически разворачивать большой плеер при старте воспроизведения",
+                                checked = settings.player.openPlayerOnTrackStart,
+                                onCheckedChange = { v ->
+                                    onUpdateSettings(
+                                        settings.copy(player = settings.player.copy(openPlayerOnTrackStart = v))
+                                    )
+                                }
                             )
 
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -1143,6 +1161,14 @@ private fun SettingsSectionCard(
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.elevatedCardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        ),
+        elevation = CardDefaults.elevatedCardElevation(
+            defaultElevation = if (isAndroidPlatform) 2.dp else 0.dp,
+            pressedElevation = if (isAndroidPlatform) 2.dp else 0.dp,
+            focusedElevation = if (isAndroidPlatform) 2.dp else 0.dp,
+            hoveredElevation = if (isAndroidPlatform) 3.dp else 0.dp,
+            draggedElevation = if (isAndroidPlatform) 4.dp else 0.dp,
+            disabledElevation = 0.dp
         )
     ) {
         Column(

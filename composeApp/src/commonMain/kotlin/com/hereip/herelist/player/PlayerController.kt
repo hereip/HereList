@@ -49,6 +49,8 @@ class PlayerController(
         private set
     var isResolvingStream by mutableStateOf(false)
         private set
+    val hasError: Boolean
+        get() = streamLoadFailed && !isResolvingStream
     var positionMs by mutableStateOf(0L)
         private set
     var durationMs by mutableStateOf(0L)
@@ -84,6 +86,8 @@ class PlayerController(
     private var pendingListenedTrack: Track? = null
     private var pendingListenedMs: Long = 0L
     private var uiActive: Boolean = true
+    private var unshuffledQueue: List<Track> = emptyList()
+    private var pendingAutoPlay: Boolean = true
     private var currentSettings = AppSettings()
     private var currentSession = YouTubeAccountSession()
 
@@ -121,13 +125,24 @@ class PlayerController(
         flushListenedDuration()
         pendingListenedTrack = track
         pendingListenedMs = 0L
-        val normalizedQueue = if (sourceQueue.any { it.id == track.id }) {
-            sourceQueue
+        if (sourceQueue === queue && queue.any { it.id == track.id }) {
+            currentIndex = queue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
         } else {
-            listOf(track) + sourceQueue
+            val normalizedQueue = if (sourceQueue.any { it.id == track.id }) {
+                sourceQueue
+            } else {
+                listOf(track) + sourceQueue
+            }
+            unshuffledQueue = normalizedQueue
+            if (shuffleEnabled) {
+                val remaining = normalizedQueue.filterNot { it.id == track.id }.shuffled()
+                queue = listOf(track) + remaining
+                currentIndex = 0
+            } else {
+                queue = normalizedQueue
+                currentIndex = normalizedQueue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+            }
         }
-        queue = normalizedQueue
-        currentIndex = normalizedQueue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
         lastHandledCompletionId = null
         onRecordTrackPlayed(track)
         loadCurrentTrack(autoPlay = true)
@@ -137,6 +152,9 @@ class PlayerController(
         if (queue.none { it.id == track.id }) {
             queue = queue + track
         }
+        if (unshuffledQueue.none { it.id == track.id }) {
+            unshuffledQueue = unshuffledQueue + track
+        }
     }
 
     fun togglePlayPause() {
@@ -145,6 +163,15 @@ class PlayerController(
             if (queue.isNotEmpty()) {
                 playTrack(queue.first(), queue)
             }
+            return
+        }
+        if (isResolvingStream) {
+            pendingAutoPlay = !pendingAutoPlay
+            isPlaying = pendingAutoPlay
+            return
+        }
+        if (hasError) {
+            retryCurrentTrack()
             return
         }
         if (isPlaying) {
@@ -164,12 +191,18 @@ class PlayerController(
 
     fun skipNext() {
         if (queue.isEmpty()) return
-        val nextIndex = if (shuffleEnabled && queue.size > 1) {
-            val candidates = queue.indices.filter { it != currentIndex }
-            candidates.random()
-        } else if (currentIndex + 1 < queue.size) {
+        val nextIndex = if (currentIndex + 1 < queue.size) {
             currentIndex + 1
         } else if (repeatMode == RepeatMode.ALL) {
+            if (shuffleEnabled && queue.size > 1) {
+                val lastPlayedId = currentTrack?.id
+                val reshuffled = queue.shuffled()
+                queue = if (reshuffled.firstOrNull()?.id == lastPlayedId && reshuffled.size > 1) {
+                    reshuffled.drop(1) + reshuffled.first()
+                } else {
+                    reshuffled
+                }
+            }
             0
         } else {
             return
@@ -209,8 +242,36 @@ class PlayerController(
         loadCurrentTrack(autoPlay = true)
     }
 
-    fun toggleShuffle() {
-        shuffleEnabled = !shuffleEnabled
+    fun retryCurrentTrack() {
+        if (currentTrack != null) {
+            loadCurrentTrack(autoPlay = true)
+        }
+    }
+
+    fun shuffleQueueFromCurrent() {
+        val cur = currentTrack
+        if (!shuffleEnabled) {
+            unshuffledQueue = queue
+            if (cur != null) {
+                val remaining = queue.filterNot { it.id == cur.id }.shuffled()
+                queue = listOf(cur) + remaining
+                currentIndex = 0
+            } else if (queue.isNotEmpty()) {
+                queue = queue.shuffled()
+                currentIndex = 0
+            }
+            shuffleEnabled = true
+        } else {
+            val restored = (unshuffledQueue + queue.filter { q -> unshuffledQueue.none { it.id == q.id } })
+                .ifEmpty { queue }
+            queue = restored
+            currentIndex = if (cur != null) {
+                restored.indexOfFirst { it.id == cur.id }.coerceAtLeast(0)
+            } else {
+                0
+            }
+            shuffleEnabled = false
+        }
     }
 
     fun cycleRepeatMode() {
@@ -244,6 +305,7 @@ class PlayerController(
         val track = currentTrack ?: return
         playJob?.cancel()
         streamLoadFailed = false
+        pendingAutoPlay = autoPlay
         audioPlayer.setVolume(volume)
         audioPlayer.setSpeed(playbackSpeed)
         audioPlayer.setEqPreset(eqPreset)
@@ -260,14 +322,15 @@ class PlayerController(
                 track = track,
                 streamUrl = PlatformOfflineStorage.toPlayableUri(offlinePath),
                 headers = emptyMap(),
-                autoPlay = autoPlay
+                autoPlay = pendingAutoPlay
             )
-            isPlaying = autoPlay
+            isPlaying = pendingAutoPlay
             return
         }
 
         playJob = scope.launch {
             isResolvingStream = true
+            isPlaying = pendingAutoPlay
             statusMessage = "Получение аудиопотока через YouTubeCipherService…"
             val artworkPrefetch = track.thumbnailUrl?.takeIf { it.isNotBlank() }?.let { thumbUrl ->
                 async(Dispatchers.IO) { NetworkImageCache.loadBytes(thumbUrl) }
@@ -283,14 +346,15 @@ class PlayerController(
                     withTimeoutOrNull(450L) { artworkPrefetch?.await() }
                     isResolvingStream = false
                     streamLoadFailed = false
+                    val shouldPlay = pendingAutoPlay
                     statusMessage = "YouTube Music • ${res.bitrate / 1000} kbps"
                     audioPlayer.loadStreamUrl(
                         track = track,
                         streamUrl = res.url,
                         headers = res.headers,
-                        autoPlay = autoPlay
+                        autoPlay = shouldPlay
                     )
-                    isPlaying = autoPlay
+                    isPlaying = shouldPlay
                 }
                 is StreamResolution.Unavailable -> {
                     streamLoadFailed = true
@@ -346,7 +410,7 @@ class PlayerController(
                     if (isPlaying != snap.isPlaying) {
                         isPlaying = snap.isPlaying
                     }
-                    if (uiActive && positionMs != snap.positionMs) {
+                    if (positionMs != snap.positionMs) {
                         positionMs = snap.positionMs
                     }
                     if (snap.durationMs > 0L && durationMs != snap.durationMs) {

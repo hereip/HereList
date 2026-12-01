@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -20,14 +19,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -40,11 +43,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hereip.herelist.data.DownloadedTrack
 import com.hereip.herelist.data.HomeCardItem
 import com.hereip.herelist.data.Track
 import com.hereip.herelist.data.UserPlaylist
+import com.hereip.herelist.platform.isAndroidPlatform
 
 @Composable
 fun LibraryScreen(
@@ -60,6 +65,7 @@ fun LibraryScreen(
     favoriteIds: Set<String>,
     downloadedIds: Set<String>,
     downloadProgress: Map<String, Float>,
+    downloadingCollectionIds: Set<String> = emptySet(),
     showQueueButton: Boolean,
     onCreatePlaylist: () -> Unit,
     onOpenCard: (HomeCardItem) -> Unit,
@@ -67,6 +73,8 @@ fun LibraryScreen(
     onPlayTrack: (Track, List<Track>) -> Unit,
     onToggleFavorite: (Track) -> Unit,
     onDownloadOrDelete: (Track) -> Unit,
+    onDownloadAllTracks: (List<Track>) -> Unit,
+    onDownloadCardCollection: (HomeCardItem) -> Unit,
     onAddToQueue: (Track) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -108,11 +116,11 @@ fun LibraryScreen(
         }
 
         item(key = "lib-chips") {
-            LazyRow(
+            ChipRowWithArrows(
+                showArrows = isWideScreen || !isAndroidPlatform,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(vertical = 4.dp)
             ) {
                 item(key = "t0") {
                     FilterChip(
@@ -167,11 +175,18 @@ fun LibraryScreen(
                 }
             } else {
                 items(localPlaylists, key = { "loc_${it.id}" }) { playlist ->
+                    val allDownloaded = playlist.tracks.isNotEmpty() &&
+                        playlist.tracks.all { it.id in downloadedIds }
+                    val isDownloading = playlist.tracks.any { downloadProgress[it.id] != null }
                     PlaylistRowCard(
                         title = playlist.title,
                         subtitle = "Локальный плейлист • ${playlist.tracks.size} треков",
                         thumbTrack = playlist.tracks.firstOrNull(),
-                        onClick = { onOpenLocalPlaylist(playlist) }
+                        onClick = { onOpenLocalPlaylist(playlist) },
+                        onDownloadAll = { onDownloadAllTracks(playlist.tracks) },
+                        canDownload = playlist.tracks.isNotEmpty(),
+                        isDownloaded = allDownloaded,
+                        isDownloading = isDownloading
                     )
                 }
                 items(userPlaylists, key = { "ytp_${it.id}" }) { card ->
@@ -188,7 +203,11 @@ fun LibraryScreen(
                             thumbnailUrl = card.thumbnailUrl,
                             paletteColors = card.paletteColors
                         ),
-                        onClick = { onOpenCard(card) }
+                        onClick = { onOpenCard(card) },
+                        onDownloadAll = { onDownloadCardCollection(card) },
+                        canDownload = !card.browseId.isNullOrBlank(),
+                        isDownloaded = false,
+                        isDownloading = card.id in downloadingCollectionIds
                     )
                 }
             }
@@ -241,7 +260,11 @@ private fun PlaylistRowCard(
     title: String,
     subtitle: String,
     thumbTrack: Track?,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onDownloadAll: () -> Unit = {},
+    canDownload: Boolean = true,
+    isDownloaded: Boolean = false,
+    isDownloading: Boolean = false
 ) {
     Surface(
         modifier = Modifier
@@ -256,15 +279,57 @@ private fun PlaylistRowCard(
                 .fillMaxWidth()
                 .padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            TrackArtwork(track = thumbTrack, size = 54.dp, cornerRadius = 14.dp)
-            Column(modifier = Modifier.weight(1f)) {
-                Text(text = title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Start
+            ) {
+                TrackArtwork(track = thumbTrack, size = 54.dp, cornerRadius = 14.dp)
+                Column(modifier = Modifier.padding(start = 14.dp)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            if (canDownload) {
+                IconButton(
+                    onClick = onDownloadAll,
+                    enabled = !isDownloaded && !isDownloading
+                ) {
+                    when {
+                        isDownloading -> CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp
+                        )
+                        isDownloaded -> Icon(
+                            imageVector = Icons.Rounded.DownloadDone,
+                            contentDescription = "Скачано",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        else -> Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = "Скачать всё"
+                        )
+                    }
+                }
+            }
+            IconButton(onClick = onClick) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = "Воспроизвести"
                 )
             }
         }

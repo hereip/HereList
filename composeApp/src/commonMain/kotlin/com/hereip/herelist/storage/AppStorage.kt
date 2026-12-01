@@ -8,6 +8,7 @@ import com.hereip.herelist.settings.AppSettings
 import com.hereip.herelist.stats.ListeningEvent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
@@ -23,7 +24,8 @@ data class PersistedAppState(
     val recentTracks: List<Track> = emptyList(),
     val listeningHistory: List<ListeningEvent> = emptyList(),
     val downloadedTracks: List<DownloadedTrack> = emptyList(),
-    val localPlaylists: List<UserPlaylist> = emptyList()
+    val localPlaylists: List<UserPlaylist> = emptyList(),
+    val konataActive: Boolean = false
 )
 
 expect object PlatformStateStore {
@@ -38,7 +40,8 @@ object AppStateRepository {
         encodeDefaults = true
         prettyPrint = false
     }
-    private val saveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val saveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
 
     fun load(): PersistedAppState {
         val raw = PlatformStateStore.loadRawJson() ?: return PersistedAppState()

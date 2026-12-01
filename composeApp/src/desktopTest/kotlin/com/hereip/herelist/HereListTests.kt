@@ -9,16 +9,25 @@ import com.hereip.herelist.lyrics.LrcParser
 import com.hereip.herelist.network.LyricsLookupResult
 import com.hereip.herelist.network.StreamResolution
 import com.hereip.herelist.network.YouTubeMusicClient
+import com.hereip.herelist.player.PlayerController
 import com.hereip.herelist.player.createPlatformAudioPlayer
 import com.hereip.herelist.settings.AudioQuality
+import com.hereip.herelist.settings.PlayerSettings
 import com.hereip.herelist.stats.ListeningEvent
 import com.hereip.herelist.stats.ListeningStatsCalculator
+import com.hereip.herelist.storage.PersistedAppState
 import com.hereip.herelist.theme.DesktopMatugenThemeManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -441,6 +450,61 @@ class HereListTests {
             runCatching { cookieServer.close() }
             serverThread.interrupt()
             runCatching { tmpDir.deleteRecursively() }
+        }
+    }
+
+    @Test
+    fun persistedStatePreservesKonataAndOpenPlayerSettings() {
+        val json = Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+        }
+        val original = PersistedAppState(
+            konataActive = true,
+            settings = com.hereip.herelist.settings.AppSettings(
+                player = PlayerSettings(openPlayerOnTrackStart = true)
+            )
+        )
+        val encoded = json.encodeToString(original)
+        val decoded = json.decodeFromString<PersistedAppState>(encoded)
+        assertTrue(decoded.konataActive)
+        assertTrue(decoded.settings.player.openPlayerOnTrackStart)
+    }
+
+    @Test
+    fun shuffleQueueFromCurrentStartsAtCurrentTrackAndRestoresOrderOnToggleOff() {
+        val testScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val controller = PlayerController(
+            scope = testScope,
+            offlinePathProvider = { null },
+            onRecordTrackPlayed = {}
+        )
+        try {
+            val tracks = (1..8).map { i ->
+                Track("id-$i", "Track $i", "Artist", "Album", "3:00", 180_000L)
+            }
+            controller.playTrack(tracks[3], tracks)
+            assertEquals("id-4", controller.currentTrack?.id)
+            assertEquals(3, controller.currentIndex)
+
+            controller.shuffleQueueFromCurrent()
+            assertTrue(controller.shuffleEnabled)
+            assertEquals(0, controller.currentIndex)
+            assertEquals("id-4", controller.currentTrack?.id)
+            assertEquals(tracks.map { it.id }.toSet(), controller.queue.map { it.id }.toSet())
+
+            val expectedNextId = controller.queue[1].id
+            controller.skipNext()
+            assertEquals(1, controller.currentIndex)
+            assertEquals(expectedNextId, controller.currentTrack?.id)
+
+            controller.shuffleQueueFromCurrent()
+            assertFalse(controller.shuffleEnabled)
+            assertEquals(tracks.map { it.id }, controller.queue.map { it.id })
+            assertEquals(expectedNextId, controller.currentTrack?.id)
+        } finally {
+            controller.release()
+            testScope.cancel()
         }
     }
 

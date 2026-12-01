@@ -26,6 +26,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -56,6 +58,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hereip.herelist.network.rememberNetworkImage
+import com.hereip.herelist.platform.isAndroidPlatform
 import com.hereip.herelist.auth.YouTubeAccountSession
 import com.hereip.herelist.data.BrowsePlaylistData
 import com.hereip.herelist.data.HomeCardItem
@@ -190,9 +193,9 @@ fun HomeScreen(
 
         if (homeSettings.showMoodChips && homeFeed.chips.isNotEmpty()) {
             item(key = "home-chips") {
-                LazyRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ChipRowWithArrows(
+                    showArrows = isWideScreen || !isAndroidPlatform,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     item(key = "chip-all") {
                         FilterChip(
@@ -356,6 +359,9 @@ fun HomeScreen(
                 item(key = "home-empty") {
                     ElevatedCard(
                         shape = RoundedCornerShape(22.dp),
+                        elevation = CardDefaults.elevatedCardElevation(
+                            defaultElevation = if (isAndroidPlatform) 2.dp else 0.dp
+                        ),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -430,6 +436,7 @@ fun HomeScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BrowseCollectionSheet(
     isLoading: Boolean,
@@ -444,6 +451,7 @@ fun BrowseCollectionSheet(
     onPlayTrack: (Track, List<Track>) -> Unit,
     onToggleFavorite: (Track) -> Unit,
     onDownloadOrDelete: (Track) -> Unit,
+    onDownloadAll: (List<Track>) -> Unit,
     onAddToQueue: (Track) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
@@ -624,15 +632,20 @@ fun BrowseCollectionSheet(
                                     }
 
                                     if (collection.tracks.isNotEmpty()) {
-                                        Row(
+                                        val allDownloaded = collection.tracks.all { it.id in downloadedIds }
+                                        val isDownloadingCollection = collection.tracks.any {
+                                            downloadProgress[it.id] != null
+                                        }
+
+                                        FlowRow(
                                             modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
                                             Button(
                                                 onClick = { onPlayTrack(collection.tracks.first(), collection.tracks) },
                                                 shape = RoundedCornerShape(18.dp),
-                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                                                modifier = Modifier.weight(1f, fill = false)
+                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
                                             ) {
                                                 Icon(Icons.Rounded.PlayArrow, contentDescription = null)
                                                 Spacer(Modifier.width(4.dp))
@@ -644,12 +657,43 @@ fun BrowseCollectionSheet(
                                                     onPlayTrack(shuffled.first(), shuffled)
                                                 },
                                                 shape = RoundedCornerShape(18.dp),
-                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                                                modifier = Modifier.weight(1f, fill = false)
+                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
                                             ) {
                                                 Icon(Icons.Rounded.Shuffle, contentDescription = null)
                                                 Spacer(Modifier.width(4.dp))
                                                 Text("Перемешать", fontSize = 13.sp, maxLines = 1, softWrap = false)
+                                            }
+                                            FilledTonalButton(
+                                                onClick = { onDownloadAll(collection.tracks) },
+                                                enabled = !allDownloaded && !isDownloadingCollection,
+                                                shape = RoundedCornerShape(18.dp),
+                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                                            ) {
+                                                when {
+                                                    isDownloadingCollection -> CircularProgressIndicator(
+                                                        modifier = Modifier.size(16.dp),
+                                                        strokeWidth = 2.dp
+                                                    )
+                                                    allDownloaded -> Icon(
+                                                        imageVector = Icons.Rounded.DownloadDone,
+                                                        contentDescription = null
+                                                    )
+                                                    else -> Icon(
+                                                        imageVector = Icons.Rounded.Download,
+                                                        contentDescription = null
+                                                    )
+                                                }
+                                                Spacer(Modifier.width(4.dp))
+                                                Text(
+                                                    text = when {
+                                                        allDownloaded -> "Скачано"
+                                                        isDownloadingCollection -> "Скачивание…"
+                                                        else -> "Скачать всё"
+                                                    },
+                                                    fontSize = 13.sp,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
                                             }
                                         }
                                     }

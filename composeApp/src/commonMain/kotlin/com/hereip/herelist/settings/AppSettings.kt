@@ -66,7 +66,8 @@ data class PlayerSettings(
     val autoplayQueue: Boolean = true,
     val normalizeVolume: Boolean = true,
     val eqPreset: EqPreset = EqPreset.FLAT,
-    val defaultVolume: Float = 0.85f
+    val defaultVolume: Float = 0.85f,
+    val openPlayerOnTrackStart: Boolean = false
 )
 
 @Serializable
