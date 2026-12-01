@@ -16,17 +16,22 @@ import com.metrolist.innertubex.cipher.YouTubeCipherService
 import com.metrolist.innertubex.extraction.AudioQuality as InnerTubeAudioQuality
 import com.metrolist.innertubex.extraction.ContentHints
 import com.metrolist.innertubex.extraction.InnerTubeExtractor
+import com.metrolist.innertubex.extraction.PlayerConfig
 import com.metrolist.innertubex.extraction.StreamResolveException
 import com.metrolist.innertubex.extraction.YtConfigParserImpl
 import com.metrolist.innertubex.models.YouTubeClient
+import com.metrolist.innertubex.models.response.PlayerResponse
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.get
+import io.ktor.client.request.header
 import io.ktor.client.request.parameter
+import io.ktor.client.request.prepareGet
 import io.ktor.client.statement.bodyAsText
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -77,13 +82,15 @@ object YouTubeMusicClient {
         remotePlayerConfigStore = configStore
     )
 
+    private val configParser = YtConfigParserImpl(
+        httpClient = innerTube.httpClient,
+        innerTube = innerTube,
+        remotePlayerConfigStore = configStore,
+        cipherService = cipherService
+    )
+
     private val extractor = InnerTubeExtractor(
-        configParser = YtConfigParserImpl(
-            httpClient = innerTube.httpClient,
-            innerTube = innerTube,
-            remotePlayerConfigStore = configStore,
-            cipherService = cipherService
-        ),
+        configParser = configParser,
         cipherService = cipherService,
         innerTube = innerTube
     )
@@ -470,39 +477,229 @@ object YouTubeMusicClient {
     ): StreamResolution = withContext(Dispatchers.IO) {
         try {
             syncSessionCookies(session)
+            if (!session.isSignedIn && innerTube.visitorData.isNullOrBlank()) {
+                val bootstrapConfig = runCatching {
+                    configParser.fetchConfig(videoId, false)
+                }.getOrNull()
+                val fetchedVisitor = bootstrapConfig?.visitorData
+                if (!fetchedVisitor.isNullOrBlank()) {
+                    innerTube.visitorData = fetchedVisitor
+                }
+            }
+
             val mappedQuality = when (quality) {
                 AudioQuality.AUTO -> InnerTubeAudioQuality.AUTO
                 AudioQuality.HIGH -> InnerTubeAudioQuality.HIGH
                 AudioQuality.DATA_SAVER -> InnerTubeAudioQuality.LOW
             }
 
-            val extracted = extractor.extract(
-                videoId = videoId,
-                hints = ContentHints(wantVideo = false),
-                audioQuality = mappedQuality
-            ) ?: return@withContext StreamResolution.Unavailable(
-                "Не удалось извлечь аудиопоток для этого трека."
-            )
-
-            if (extracted.audioUrl.isBlank()) {
-                return@withContext StreamResolution.Unavailable(
-                    "Поток недоступен без прямой ссылки воспроизведения."
+            var extractorFailureReason: String? = null
+            val extracted = try {
+                extractor.extract(
+                    videoId = videoId,
+                    hints = ContentHints(wantVideo = false),
+                    audioQuality = mappedQuality
                 )
+            } catch (e: StreamResolveException) {
+                println("YouTubeMusicClient: StreamResolveException(${e.reason}) for $videoId: ${e.message} | diag=${e.diagnostics}")
+                extractorFailureReason = e.message
+                null
+            } catch (t: Throwable) {
+                println("YouTubeMusicClient: primary extractor error for $videoId: ${t::class.simpleName}: ${t.message}")
+                extractorFailureReason = t.message
+                null
             }
 
-            StreamResolution.Ready(
-                url = extracted.audioUrl,
-                headers = extracted.headers,
-                mimeType = extracted.mimeType ?: "audio/mp4",
-                bitrate = extracted.bitrate ?: 128_000
+            if (extracted != null && extracted.audioUrl.isNotBlank()) {
+                val probeCode = probeStreamPlayable(extracted.audioUrl, extracted.headers)
+                if (probeCode == null || probeCode in 200..299) {
+                    return@withContext StreamResolution.Ready(
+                        url = extracted.audioUrl,
+                        headers = extracted.headers,
+                        mimeType = extracted.mimeType ?: "audio/mp4",
+                        bitrate = extracted.bitrate ?: 128_000
+                    )
+                }
+                println("YouTubeMusicClient: primary extracted URL failed HTTP probe ($probeCode) for $videoId, trying fallback clients")
+            }
+
+            resolveViaFallbackClients(
+                videoId = videoId,
+                session = session,
+                quality = quality,
+                primaryFailure = extractorFailureReason
             )
-        } catch (e: StreamResolveException) {
-            println("YouTubeMusicClient: StreamResolveException(${e.reason}) for $videoId: ${e.message} | diag=${e.diagnostics}")
-            StreamResolution.Unavailable(e.message ?: "Поток ограничен сервером YouTube (${e.reason})")
         } catch (t: Throwable) {
             println("YouTubeMusicClient: error resolving $videoId: ${t::class.simpleName}: ${t.message}")
             StreamResolution.Unavailable(t.message ?: "Ошибка извлечения аудиопотока")
         }
+    }
+
+    private suspend fun resolveViaFallbackClients(
+        videoId: String,
+        session: YouTubeAccountSession,
+        quality: AudioQuality,
+        primaryFailure: String?
+    ): StreamResolution {
+        val playerConfig: PlayerConfig? = runCatching {
+            configParser.fetchConfig(videoId, session.isSignedIn)
+        }.getOrNull() ?: runCatching {
+            configParser.fetchEmbeddedConfig(videoId, session.isSignedIn)
+        }.getOrNull()
+
+        if (!session.isSignedIn && innerTube.visitorData.isNullOrBlank()) {
+            playerConfig?.visitorData?.takeIf { it.isNotBlank() }?.let { innerTube.visitorData = it }
+        }
+
+        val clients = if (session.isSignedIn) {
+            listOf(
+                YouTubeClient.WEB_REMIX,
+                YouTubeClient.TVHTML5,
+                YouTubeClient.TVHTML5_DOWNGRADED,
+                YouTubeClient.WEB,
+                YouTubeClient.MWEB,
+                YouTubeClient.ANDROID_VR_NO_AUTH,
+                YouTubeClient.ANDROID_VR_1_61_48,
+                YouTubeClient.ANDROID_VR_1_43_32,
+                YouTubeClient.ANDROID,
+                YouTubeClient.IOS
+            )
+        } else {
+            listOf(
+                YouTubeClient.ANDROID_VR_NO_AUTH,
+                YouTubeClient.ANDROID_VR_1_61_48,
+                YouTubeClient.ANDROID_VR_1_43_32,
+                YouTubeClient.TVHTML5_DOWNGRADED,
+                YouTubeClient.IOS,
+                YouTubeClient.ANDROID,
+                YouTubeClient.WEB_REMIX,
+                YouTubeClient.TVHTML5,
+                YouTubeClient.WEB_EMBEDDED_PLAYER
+            )
+        }
+
+        var lastStatus: String? = null
+        var lastServerReason: String? = null
+        var sawLoginRequired = false
+
+        for (client in clients) {
+            val responseText = runCatching {
+                innerTube.player(
+                    client = client,
+                    videoId = videoId,
+                    signatureTimestamp = if (client.useSignatureTimestamp) playerConfig?.signatureTimestamp else null
+                ).bodyAsText()
+            }.getOrNull() ?: continue
+
+            val parsed = runCatching {
+                json.decodeFromString<PlayerResponse>(responseText)
+            }.getOrNull() ?: continue
+
+            val status = parsed.playabilityStatus?.status
+            val reason = parsed.playabilityStatus?.reason
+            if (!status.isNullOrBlank() && status != "OK") {
+                lastStatus = status
+                if (!reason.isNullOrBlank()) lastServerReason = reason
+                if (status == "LOGIN_REQUIRED") sawLoginRequired = true
+                if (parsed.streamingData == null) continue
+            }
+
+            val rawFormats = (parsed.streamingData?.adaptiveFormats.orEmpty() +
+                parsed.streamingData?.formats.orEmpty())
+                .filter { it.isAudio || it.mimeType.startsWith("audio/", ignoreCase = true) }
+            if (rawFormats.isEmpty()) continue
+
+            val processedFormats = if (!playerConfig?.playerUrl.isNullOrBlank()) {
+                runCatching {
+                    cipherService.processFormats(playerConfig!!.playerUrl!!, rawFormats)
+                }.getOrDefault(rawFormats)
+            } else {
+                rawFormats
+            }
+
+            val rankedFormats = selectRankedAudioFormats(processedFormats, quality)
+            if (rankedFormats.isEmpty()) continue
+
+            val clientHeaders = buildHeadersForClient(client)
+            for (fmt in rankedFormats.take(2)) {
+                val streamUrl = fmt.url ?: continue
+                val probeCode = probeStreamPlayable(streamUrl, clientHeaders)
+                if (probeCode == null || probeCode in 200..299) {
+                    println("YouTubeMusicClient: fallback client ${client.clientName}(${client.friendlyName}) succeeded for $videoId")
+                    return StreamResolution.Ready(
+                        url = streamUrl,
+                        headers = clientHeaders,
+                        mimeType = fmt.mimeType.ifBlank { "audio/mp4" },
+                        bitrate = fmt.bitrate.takeIf { it > 0 } ?: 128_000
+                    )
+                }
+                println("YouTubeMusicClient: fallback client ${client.clientName} format ${fmt.itag} rejected HTTP $probeCode for $videoId")
+            }
+        }
+
+        val finalMessage = when {
+            sawLoginRequired && !session.isSignedIn ->
+                "YouTube запросил подтверждение аккаунта (проверка VPN/бота): войдите через Настройки или смените узел VPN"
+            sawLoginRequired && session.isSignedIn ->
+                "YouTube отклонил сессию для этого трека (проверьте или обновите cookie в Настройках): ${lastServerReason ?: "LOGIN_REQUIRED"}"
+            !lastServerReason.isNullOrBlank() -> lastServerReason!!
+            !primaryFailure.isNullOrBlank() -> primaryFailure
+            else -> "Не удалось получить рабочий аудиопоток (${lastStatus ?: "UNAVAILABLE"})"
+        }
+        return StreamResolution.Unavailable(finalMessage)
+    }
+
+    private fun selectRankedAudioFormats(
+        formats: List<PlayerResponse.StreamingData.Format>,
+        quality: AudioQuality
+    ): List<PlayerResponse.StreamingData.Format> {
+        val directOnly = formats.filter { !it.url.isNullOrBlank() }
+        if (directOnly.isEmpty()) return emptyList()
+        return when (quality) {
+            AudioQuality.DATA_SAVER -> directOnly.sortedWith(
+                compareBy<PlayerResponse.StreamingData.Format> { it.bitrate < 32_000 }
+                    .thenBy { it.bitrate }
+            )
+            AudioQuality.HIGH -> directOnly.sortedWith(
+                compareByDescending<PlayerResponse.StreamingData.Format> { it.bitrate }
+                    .thenByDescending { it.mimeType.contains("opus", ignoreCase = true) || it.mimeType.contains("webm", ignoreCase = true) }
+            )
+            AudioQuality.AUTO -> directOnly.sortedWith(
+                compareByDescending<PlayerResponse.StreamingData.Format> {
+                    it.mimeType.contains("webm", ignoreCase = true) || it.mimeType.contains("opus", ignoreCase = true)
+                }.thenByDescending { it.bitrate }
+            )
+        }
+    }
+
+    private fun buildHeadersForClient(client: YouTubeClient): Map<String, String> {
+        val headers = linkedMapOf<String, String>()
+        if (client.userAgent.isNotBlank()) {
+            headers["User-Agent"] = client.userAgent
+        }
+        when (client.clientName) {
+            "WEB_REMIX" -> {
+                headers["Origin"] = YouTubeClient.ORIGIN_YOUTUBE_MUSIC
+                headers["Referer"] = YouTubeClient.REFERER_YOUTUBE_MUSIC
+            }
+            "WEB", "MWEB", "TVHTML5", "TVHTML5_SIMPLY", "WEB_EMBEDDED_PLAYER" -> {
+                headers["Origin"] = "https://www.youtube.com"
+                headers["Referer"] = "https://www.youtube.com/"
+            }
+        }
+        return headers
+    }
+
+    private suspend fun probeStreamPlayable(
+        url: String,
+        headers: Map<String, String>
+    ): Int? = withTimeoutOrNull(5_000L) {
+        runCatching {
+            innerTube.httpClient.prepareGet(url) {
+                headers.forEach { (k, v) -> header(k, v) }
+                header("Range", "bytes=0-1")
+            }.execute { resp -> resp.status.value }
+        }.getOrNull()
     }
 
     private fun parseTwoRowCard(item: JsonObject): HomeCardItem? {

@@ -133,6 +133,12 @@ private class DesktopPlatformAudioPlayer : PlatformAudioPlayer {
         val streamUrl = currentStreamUrl ?: return
         val exe = ffplayExecutable ?: return
 
+        val playbackTargetUrl = if (streamUrl.startsWith("http", ignoreCase = true)) {
+            DesktopStreamProxy.register(streamUrl, currentStreamHeaders)
+        } else {
+            streamUrl
+        }
+
         val startSec = positionMs / 1000.0
         val volInt = (volume * 100).toInt().coerceIn(0, 100)
         val args = mutableListOf(
@@ -142,16 +148,27 @@ private class DesktopPlatformAudioPlayer : PlatformAudioPlayer {
             "-loglevel", "error"
         )
 
-        val userAgent = currentStreamHeaders.entries.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value
-        if (!userAgent.isNullOrBlank()) {
-            args += listOf("-user_agent", userAgent)
+        if (playbackTargetUrl.startsWith("http", ignoreCase = true)) {
+            args += listOf(
+                "-reconnect", "1",
+                "-reconnect_streamed", "1",
+                "-reconnect_on_network_error", "1",
+                "-reconnect_delay_max", "3"
+            )
         }
-        val otherHeaders = currentStreamHeaders
-            .filterKeys { !it.equals("User-Agent", ignoreCase = true) }
-            .entries
-            .joinToString("\r\n") { "${it.key}: ${it.value}" }
-        if (otherHeaders.isNotBlank()) {
-            args += listOf("-headers", "$otherHeaders\r\n")
+
+        if (playbackTargetUrl == streamUrl) {
+            val userAgent = currentStreamHeaders.entries.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value
+            if (!userAgent.isNullOrBlank()) {
+                args += listOf("-user_agent", userAgent)
+            }
+            val otherHeaders = currentStreamHeaders
+                .filterKeys { !it.equals("User-Agent", ignoreCase = true) }
+                .entries
+                .joinToString("\r\n") { "${it.key}: ${it.value}" }
+            if (otherHeaders.isNotBlank()) {
+                args += listOf("-headers", "$otherHeaders\r\n")
+            }
         }
 
         val audioFilters = mutableListOf<String>()
@@ -171,7 +188,7 @@ private class DesktopPlatformAudioPlayer : PlatformAudioPlayer {
         if (startSec > 0.2) {
             args += listOf("-ss", startSec.toString())
         }
-        args += listOf("-volume", volInt.toString(), streamUrl)
+        args += listOf("-volume", volInt.toString(), playbackTargetUrl)
 
         val proc = runCatching {
             ProcessBuilder(args)
@@ -211,14 +228,21 @@ private class DesktopPlatformAudioPlayer : PlatformAudioPlayer {
             }
             if (!proc.isAlive && isPlayingState) {
                 val code = runCatching { proc.exitValue() }.getOrDefault(-1)
-                if (positionMs >= durationMs - 2500L && code == 0) {
+                val finishedNaturally = durationMs > 0L && positionMs >= durationMs - 2500L && positionMs > 1500L
+                if (finishedNaturally && code == 0) {
                     isPlayingState = false
                     completedTrackId = track.id
                 } else {
                     isPlayingState = false
+                    val proxyErr = DesktopStreamProxy.lastErrorFor(playbackTargetUrl).orEmpty()
                     val errText = outputHolder.toString().trim().lines().lastOrNull().orEmpty()
-                    statusMessage = if (errText.isNotEmpty()) {
-                        "Ошибка потока: $errText"
+                    val detail = when {
+                        proxyErr.isNotEmpty() -> proxyErr
+                        errText.isNotEmpty() -> errText
+                        else -> ""
+                    }
+                    statusMessage = if (detail.isNotEmpty()) {
+                        "Ошибка потока: $detail"
                     } else {
                         "Воспроизведение остановлено (код $code)"
                     }

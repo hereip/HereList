@@ -3,6 +3,7 @@ package com.hereip.herelist
 import com.hereip.herelist.auth.CookieParser
 import com.hereip.herelist.auth.SapisidAuth
 import com.hereip.herelist.auth.YouTubeAccountSession
+import com.hereip.herelist.data.Track
 import com.hereip.herelist.lyrics.LrcParser
 import com.hereip.herelist.network.LyricsLookupResult
 import com.hereip.herelist.network.StreamResolution
@@ -164,5 +165,157 @@ class HereListTests {
                 println("LIVE STREAM SKIPPED (server gate on unauth IP): $lastReason")
             }
         }
+    }
+
+    @Test
+    fun desktopStreamProxyResumesDroppedRangeStreamsAndPropagatesHttpErrors() {
+        val wavBytes = buildSilentWavBytes(durationSec = 4)
+        val droppedOnce = java.util.concurrent.atomic.AtomicBoolean(false)
+        val sawCustomHeaders = java.util.concurrent.atomic.AtomicBoolean(false)
+        val sawRangeResume = java.util.concurrent.atomic.AtomicBoolean(false)
+
+        val server = java.net.ServerSocket(0, 16, java.net.InetAddress.getLoopbackAddress())
+        val acceptThread = kotlin.concurrent.thread(start = true, isDaemon = true) {
+            while (!server.isClosed) {
+                val sock = runCatching { server.accept() }.getOrNull() ?: break
+                kotlin.concurrent.thread(start = true, isDaemon = true) {
+                    sock.use { s ->
+                        val reader = s.getInputStream().bufferedReader(Charsets.ISO_8859_1)
+                        val reqLine = reader.readLine() ?: return@use
+                        val reqHeaders = mutableMapOf<String, String>()
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            if (line.isEmpty()) break
+                            val idx = line.indexOf(':')
+                            if (idx > 0) {
+                                reqHeaders[line.substring(0, idx).trim().lowercase()] = line.substring(idx + 1).trim()
+                            }
+                        }
+                        val parts = reqLine.split(" ")
+                        val path = parts.getOrNull(1).orEmpty()
+                        val out = s.getOutputStream()
+
+                        if (path.startsWith("/forbidden")) {
+                            out.write("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                            out.flush()
+                            return@use
+                        }
+
+                        if (reqHeaders["user-agent"] == "HereListTestUA/1.0" && reqHeaders["referer"] == "https://music.youtube.com/") {
+                            sawCustomHeaders.set(true)
+                        } else {
+                            out.write("HTTP/1.1 403 Missing Headers\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                            out.flush()
+                            return@use
+                        }
+
+                        val rangeHdr = reqHeaders["range"]
+                        val rangeMatch = rangeHdr?.let { Regex("bytes=(\\d+)-(\\d*)").find(it) }
+                        val start = rangeMatch?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                        val end = (rangeMatch?.groupValues?.get(2)?.takeIf { it.isNotEmpty() }?.toIntOrNull()
+                            ?: (wavBytes.size - 1)).coerceAtMost(wavBytes.size - 1)
+                        if (start > 0) sawRangeResume.set(true)
+
+                        val sliceLen = (end - start + 1).coerceAtLeast(0)
+                        val header = if (rangeMatch != null) {
+                            "HTTP/1.1 206 Partial Content\r\nContent-Type: audio/wav\r\nAccept-Ranges: bytes\r\nContent-Range: bytes $start-$end/${wavBytes.size}\r\nContent-Length: $sliceLen\r\nConnection: close\r\n\r\n"
+                        } else {
+                            "HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nAccept-Ranges: bytes\r\nContent-Length: ${wavBytes.size}\r\nConnection: close\r\n\r\n"
+                        }
+                        out.write(header.toByteArray(Charsets.ISO_8859_1))
+                        out.flush()
+
+                        if (parts.firstOrNull() == "HEAD") return@use
+
+                        // Deliberately drop the very first stream connection mid-transfer after 16 KB
+                        val dropMidStream = start == 0 && droppedOnce.compareAndSet(false, true)
+                        val bytesToSend = if (dropMidStream) minOf(16_384, sliceLen) else sliceLen
+                        out.write(wavBytes, start, bytesToSend)
+                        out.flush()
+                    }
+                }
+            }
+        }
+
+        val player = createPlatformAudioPlayer()
+        try {
+            val testTrack = Track(
+                id = "proxy-test-1",
+                title = "Proxy Test",
+                artist = "HereList",
+                album = "Test",
+                duration = "0:04",
+                durationMs = 4_000L
+            )
+            val streamHeaders = mapOf(
+                "User-Agent" to "HereListTestUA/1.0",
+                "Referer" to "https://music.youtube.com/"
+            )
+            player.loadStreamUrl(
+                track = testTrack,
+                streamUrl = "http://127.0.0.1:${server.localPort}/audio.wav",
+                headers = streamHeaders,
+                autoPlay = true
+            )
+            Thread.sleep(2200)
+            val playingSnap = player.snapshot()
+            assertTrue(playingSnap.isPlaying, "Expected ffplay to play resumed stream: ${playingSnap.statusMessage}")
+            assertTrue(playingSnap.positionMs > 500L, "Expected playback progress > 500ms, got ${playingSnap.positionMs}")
+            assertTrue(sawCustomHeaders.get(), "Expected proxy to forward exact stream headers")
+            assertTrue(sawRangeResume.get(), "Expected proxy to recover dropped transfer via Range resume")
+
+            // Verify HTTP 403 upstream rejection is surfaced cleanly instead of silent completion
+            val forbiddenTrack = testTrack.copy(id = "proxy-test-403")
+            player.loadStreamUrl(
+                track = forbiddenTrack,
+                streamUrl = "http://127.0.0.1:${server.localPort}/forbidden",
+                headers = streamHeaders,
+                autoPlay = true
+            )
+            Thread.sleep(1500)
+            val errSnap = player.snapshot()
+            assertEquals(null, errSnap.completedTrackId, "HTTP 403 failure must not mark track as completed")
+            assertTrue(
+                errSnap.statusMessage.contains("403") || errSnap.statusMessage.contains("Ошибка"),
+                "Expected clear HTTP error status message, got '${errSnap.statusMessage}'"
+            )
+        } finally {
+            player.stop()
+            player.release()
+            runCatching { server.close() }
+            acceptThread.interrupt()
+        }
+    }
+
+    private fun buildSilentWavBytes(durationSec: Int, sampleRate: Int = 22050): ByteArray {
+        val numSamples = durationSec * sampleRate
+        val dataSize = numSamples * 2
+        val totalSize = 44 + dataSize
+        val out = java.io.ByteArrayOutputStream(totalSize)
+        fun writeLeInt(v: Int) {
+            out.write(v and 0xff)
+            out.write((v ushr 8) and 0xff)
+            out.write((v ushr 16) and 0xff)
+            out.write((v ushr 24) and 0xff)
+        }
+        fun writeLeShort(v: Int) {
+            out.write(v and 0xff)
+            out.write((v ushr 8) and 0xff)
+        }
+        out.write("RIFF".toByteArray(Charsets.US_ASCII))
+        writeLeInt(36 + dataSize)
+        out.write("WAVE".toByteArray(Charsets.US_ASCII))
+        out.write("fmt ".toByteArray(Charsets.US_ASCII))
+        writeLeInt(16)
+        writeLeShort(1)
+        writeLeShort(1)
+        writeLeInt(sampleRate)
+        writeLeInt(sampleRate * 2)
+        writeLeShort(2)
+        writeLeShort(16)
+        out.write("data".toByteArray(Charsets.US_ASCII))
+        writeLeInt(dataSize)
+        out.write(ByteArray(dataSize))
+        return out.toByteArray()
     }
 }
