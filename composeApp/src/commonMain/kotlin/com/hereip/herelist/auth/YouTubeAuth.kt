@@ -97,6 +97,12 @@ object CookieParser {
             }?.value
     }
 
+    private val curlFlagQuoteRegex = Regex(
+        """(?:^|\s)(-H|--header|-b|--cookie)\s+(\$?['"])""",
+        RegexOption.IGNORE_CASE
+    )
+    private val curlInlineCookieRegex = Regex("""cookie\s*:\s*([^\r\n'"]+)""", RegexOption.IGNORE_CASE)
+
     private fun extractCookieFromCurl(rawCurl: String): String? {
         // Normalize Windows cmd (Firefox "Copy as cURL (Windows)") & POSIX line continuations
         val normalized = rawCurl
@@ -107,23 +113,47 @@ object CookieParser {
             .replace("^^", "^")
             .replace(Regex("""\^([&|<>%!()])"""), "$1")
 
-        val patterns = listOf(
-            // Single-quoted or ANSI-C $'...' header (Firefox / Chrome POSIX cURL)
-            Regex("""(?:-H|--header)\s+\$?'cookie\s*:\s*((?:\\.|[^'])+)'""", RegexOption.IGNORE_CASE),
-            // Double-quoted header (Firefox Windows cURL / Chrome Windows cmd)
-            Regex("""(?:-H|--header)\s+\$?"cookie\s*:\s*((?:\\.|[^"])+)"""", RegexOption.IGNORE_CASE),
-            // Curl -b / --cookie flag
-            Regex("""(?:-b|--cookie)\s+\$?'((?:\\.|[^'])+)'""", RegexOption.IGNORE_CASE),
-            Regex("""(?:-b|--cookie)\s+\$?"((?:\\.|[^"])+)"""", RegexOption.IGNORE_CASE),
-            // Line-based fallback inside cURL snippets
-            Regex("""cookie\s*:\s*([^\r\n'"]+)""", RegexOption.IGNORE_CASE)
-        )
-        for (pattern in patterns) {
-            val found = pattern.find(normalized)?.groupValues?.getOrNull(1)
-                ?.replace("\\\"", "\"")
-                ?.replace("\\'", "'")
-                ?.trim()
-            if (!found.isNullOrEmpty()) return found
+        // Iterative scan instead of (?:\\.|[^'])+ to avoid Java Regex StackOverflowError on long cookies
+        for (match in curlFlagQuoteRegex.findAll(normalized)) {
+            val flag = match.groupValues[1].lowercase()
+            val quoteToken = match.groupValues[2]
+            val quoteChar = quoteToken.last()
+            val startIdx = match.range.last + 1
+            val extracted = readQuotedCurlArg(normalized, startIdx, quoteChar) ?: continue
+            val value = extracted.first.trim()
+            if (flag == "-b" || flag == "--cookie") {
+                if (value.isNotEmpty()) return value
+            } else {
+                val colonIdx = value.indexOf(':')
+                if (colonIdx > 0 && value.substring(0, colonIdx).trim().equals("cookie", ignoreCase = true)) {
+                    val cookiePart = value.substring(colonIdx + 1).trim()
+                    if (cookiePart.isNotEmpty()) return cookiePart
+                }
+            }
+        }
+
+        val fallback = curlInlineCookieRegex.find(normalized)?.groupValues?.getOrNull(1)?.trim()
+        return fallback?.takeIf { it.isNotEmpty() }
+    }
+
+    private fun readQuotedCurlArg(text: String, contentStart: Int, quoteChar: Char): Pair<String, Int>? {
+        val sb = StringBuilder()
+        var i = contentStart
+        while (i < text.length) {
+            val ch = text[i]
+            if (ch == '\\' && i + 1 < text.length) {
+                val next = text[i + 1]
+                if (next == quoteChar || next == '\\') {
+                    sb.append(next)
+                    i += 2
+                    continue
+                }
+            }
+            if (ch == quoteChar) {
+                return sb.toString() to (i + 1)
+            }
+            sb.append(ch)
+            i += 1
         }
         return null
     }

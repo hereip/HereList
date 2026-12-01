@@ -88,6 +88,18 @@ class HereListTests {
         val parsedFfJson = CookieParser.parseInput(firefoxJson)
         assertNotNull(parsedFfJson)
         assertEquals("ff_json_777/pq", parsedFfJson.sapisid)
+
+        // Very long (>6000 chars) Linux Firefox cURL must not trigger Pattern StackOverflowError
+        val paddingCookies = (1..120).joinToString("; ") { idx -> "EXTRA_COOKIE_$idx=${"x".repeat(45)}" }
+        val longLinuxCurl = """
+            curl 'https://music.youtube.com/youtubei/v1/browse' \
+              -H 'User-Agent: Mozilla/5.0 (X11; Linux x86_64; rv:132.0) Gecko/20100101 Firefox/132.0' \
+              -H 'Cookie: $paddingCookies; SID=long_sid; __Secure-3PAPISID=ff_long_3p/ok'
+        """.trimIndent()
+        val parsedLong = CookieParser.parseInput(longLinuxCurl)
+        assertNotNull(parsedLong)
+        assertEquals("ff_long_3p/ok", parsedLong.sapisid)
+        assertTrue(parsedLong.cookieHeader.contains("SID=long_sid"))
     }
 
     @Test
