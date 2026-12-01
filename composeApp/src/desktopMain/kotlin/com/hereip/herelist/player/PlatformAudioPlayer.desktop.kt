@@ -138,7 +138,17 @@ private class DesktopPlatformAudioPlayer : PlatformAudioPlayer {
         val streamUrl = currentStreamUrl ?: return
         val exe = ffplayExecutable ?: return
 
-        val playbackTargetUrl = if (streamUrl.startsWith("http", ignoreCase = true)) {
+        val isHttpStream = streamUrl.startsWith("http://", ignoreCase = true) ||
+            streamUrl.startsWith("https://", ignoreCase = true)
+        val isLocalPathOrFileUri = !streamUrl.contains("://") ||
+            streamUrl.startsWith("file://", ignoreCase = true)
+        if (!isHttpStream && !isLocalPathOrFileUri) {
+            isPlayingState = false
+            statusMessage = "Неподдерживаемый протокол потока: ${streamUrl.substringBefore("://")}"
+            return
+        }
+
+        val playbackTargetUrl = if (isHttpStream) {
             DesktopStreamProxy.register(streamUrl, currentStreamHeaders)
         } else {
             streamUrl

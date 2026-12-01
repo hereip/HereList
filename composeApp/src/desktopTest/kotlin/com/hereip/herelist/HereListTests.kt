@@ -566,6 +566,32 @@ class HereListTests {
         }
     }
 
+    @Test
+    fun rejectsNonHttpStreamSchemesAndUnsupportedPlayerUrls() {
+        assertTrue(YouTubeMusicClient.isHttpStreamUrl("https://rr1---sn.googlevideo.com/videoplayback?itag=251"))
+        assertTrue(YouTubeMusicClient.isHttpStreamUrl("HTTP://127.0.0.1:8080/stream"))
+        assertFalse(YouTubeMusicClient.isHttpStreamUrl("sabr://dQw4w9WgXcQ"))
+        assertFalse(YouTubeMusicClient.isHttpStreamUrl("sabr-video://dQw4w9WgXcQ"))
+        assertFalse(YouTubeMusicClient.isHttpStreamUrl(""))
+        assertFalse(YouTubeMusicClient.isHttpStreamUrl(null))
+
+        val player = createPlatformAudioPlayer()
+        try {
+            val track = Track("sabrTest", "Test", "Artist", "Album", "3:00", 180_000L)
+            player.loadStreamUrl(track, "sabr://dQw4w9WgXcQ", emptyMap(), autoPlay = true)
+            val snap = player.snapshot()
+            assertFalse(snap.isPlaying)
+            assertTrue(
+                snap.statusMessage.contains("Неподдерживаемый протокол") ||
+                    snap.statusMessage.contains("Не найден ffplay"),
+                "Unexpected status message: ${snap.statusMessage}"
+            )
+        } finally {
+            player.stop()
+            player.release()
+        }
+    }
+
     private fun buildSilentWavBytes(durationSec: Int, sampleRate: Int = 22050): ByteArray {
         val numSamples = durationSec * sampleRate
         val dataSize = numSamples * 2

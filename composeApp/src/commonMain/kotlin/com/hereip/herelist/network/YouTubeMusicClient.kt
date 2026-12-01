@@ -487,11 +487,20 @@ object YouTubeMusicClient {
                 AudioQuality.DATA_SAVER -> InnerTubeAudioQuality.LOW
             }
 
+            // Force direct HTTP(S) progressive/range streams: ffplay, ExoPlayer, and offline
+            // downloads cannot consume innertubex virtual schemes such as sabr:// directly.
+            val directHints = ContentHints(wantVideo = false).withStreamCapabilities(
+                allowHls = false,
+                allowSabr = false,
+                allowBoundedRange = true,
+                allowProgressive = true
+            )
+
             var extractorFailureReason: String? = null
             val extracted = try {
                 extractor.extract(
                     videoId = videoId,
-                    hints = ContentHints(wantVideo = false),
+                    hints = directHints,
                     audioQuality = mappedQuality
                 )
             } catch (e: StreamResolveException) {
@@ -504,7 +513,7 @@ object YouTubeMusicClient {
                 null
             }
 
-            if (extracted != null && extracted.audioUrl.isNotBlank()) {
+            if (extracted != null && isHttpStreamUrl(extracted.audioUrl)) {
                 val probeCode = probeStreamPlayable(extracted.audioUrl, extracted.headers)
                 if (probeCode == null || probeCode in 200..299) {
                     return@withContext StreamResolution.Ready(
@@ -515,6 +524,8 @@ object YouTubeMusicClient {
                     )
                 }
                 println("YouTubeMusicClient: primary extracted URL failed HTTP probe ($probeCode) for $videoId, trying fallback clients")
+            } else if (extracted != null && extracted.audioUrl.isNotBlank()) {
+                println("YouTubeMusicClient: skipping non-HTTP extracted URL (${extracted.audioUrl.substringBefore(':')}) for $videoId")
             }
 
             resolveViaFallbackClients(
@@ -651,11 +662,17 @@ object YouTubeMusicClient {
         return StreamResolution.Unavailable(finalMessage)
     }
 
+    internal fun isHttpStreamUrl(url: String?): Boolean {
+        val trimmed = url?.trim() ?: return false
+        return trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true)
+    }
+
     private fun selectRankedAudioFormats(
         formats: List<PlayerResponse.StreamingData.Format>,
         quality: AudioQuality
     ): List<PlayerResponse.StreamingData.Format> {
-        val directOnly = formats.filter { !it.url.isNullOrBlank() }
+        val directOnly = formats.filter { isHttpStreamUrl(it.url) }
         if (directOnly.isEmpty()) return emptyList()
         return when (quality) {
             AudioQuality.DATA_SAVER -> directOnly.sortedWith(
@@ -695,13 +712,16 @@ object YouTubeMusicClient {
     private suspend fun probeStreamPlayable(
         url: String,
         headers: Map<String, String>
-    ): Int? = withTimeoutOrNull(5_000L) {
-        runCatching {
-            innerTube.httpClient.prepareGet(url) {
-                headers.forEach { (k, v) -> header(k, v) }
-                header("Range", "bytes=0-1")
-            }.execute { resp -> resp.status.value }
-        }.getOrNull()
+    ): Int? {
+        if (!isHttpStreamUrl(url)) return -1
+        return withTimeoutOrNull(5_000L) {
+            runCatching {
+                innerTube.httpClient.prepareGet(url) {
+                    headers.forEach { (k, v) -> header(k, v) }
+                    header("Range", "bytes=0-1")
+                }.execute { resp -> resp.status.value }
+            }.getOrNull()
+        }
     }
 
     private fun parseTwoRowCard(item: JsonObject): HomeCardItem? {
