@@ -1,6 +1,7 @@
 package com.hereip.herelist.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
@@ -79,9 +81,13 @@ fun LibraryScreen(
     modifier: Modifier = Modifier
 ) {
     var tabIndex by remember { mutableIntStateOf(0) } // 0=Плейлисты, 1=Избранное, 2=Скачанные, 3=История, 4=Очередь
+    val libraryListState = rememberLazyListState()
 
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        state = libraryListState,
+        modifier = modifier
+            .fillMaxSize()
+            .mouseDragScroll(libraryListState, Orientation.Vertical),
         contentPadding = PaddingValues(
             start = if (isWideScreen) 32.dp else 20.dp,
             end = if (isWideScreen) 32.dp else 20.dp,

@@ -5,7 +5,15 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.horizontalDrag
+import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -57,6 +65,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.isShiftPressed
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -70,14 +84,60 @@ import com.hereip.herelist.platform.isAndroidPlatform
 import kotlinx.coroutines.launch
 
 /**
- * Horizontal list of filter chips/cards with optional scroll arrows.
- * On wide (desktop/tablet) layouts the mouse lacks swipe gestures, so we expose
- * explicit left/right buttons; on phones the row simply scrolls by touch.
+ * Enables click-and-drag scrolling with a mouse on desktop platforms without stealing
+ * normal clicks (drag only begins once pointer movement exceeds touchSlop).
+ */
+fun Modifier.mouseDragScroll(
+    scrollableState: ScrollableState,
+    orientation: Orientation,
+    enabled: Boolean = !isAndroidPlatform
+): Modifier {
+    if (!enabled) return this
+    return this.pointerInput(scrollableState, orientation) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            if (down.type != PointerType.Mouse) return@awaitEachGesture
+            val drag = if (orientation == Orientation.Horizontal) {
+                awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ ->
+                    change.consume()
+                }
+            } else {
+                awaitVerticalTouchSlopOrCancellation(down.id) { change, _ ->
+                    change.consume()
+                }
+            }
+            if (drag != null) {
+                if (orientation == Orientation.Horizontal) {
+                    horizontalDrag(drag.id) { change ->
+                        val delta = change.positionChange().x
+                        if (delta != 0f) {
+                            scrollableState.dispatchRawDelta(-delta)
+                            change.consume()
+                        }
+                    }
+                } else {
+                    verticalDrag(drag.id) { change ->
+                        val delta = change.positionChange().y
+                        if (delta != 0f) {
+                            scrollableState.dispatchRawDelta(-delta)
+                            change.consume()
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Horizontal list of chips or media cards with desktop scroll arrows, mouse drag-to-scroll,
+ * and horizontal / Shift+wheel scrolling.
  */
 @Composable
-fun ChipRowWithArrows(
+fun HorizontalRowWithArrows(
     showArrows: Boolean,
     modifier: Modifier = Modifier,
+    horizontalArrangement: Arrangement.Horizontal = Arrangement.spacedBy(8.dp),
     content: LazyListScope.() -> Unit
 ) {
     val listState = rememberLazyListState()
@@ -117,8 +177,29 @@ fun ChipRowWithArrows(
 
         LazyRow(
             state = listState,
-            modifier = Modifier.weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .weight(1f)
+                .mouseDragScroll(listState, Orientation.Horizontal)
+                .pointerInput(listState) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Main)
+                            if (event.type == PointerEventType.Scroll) {
+                                val delta = event.changes.firstOrNull()?.scrollDelta ?: continue
+                                val horizontalDelta = when {
+                                    delta.x != 0f -> delta.x * 64f
+                                    event.keyboardModifiers.isShiftPressed && delta.y != 0f -> delta.y * 64f
+                                    else -> 0f
+                                }
+                                if (horizontalDelta != 0f) {
+                                    listState.dispatchRawDelta(horizontalDelta)
+                                    event.changes.forEach { it.consume() }
+                                }
+                            }
+                        }
+                    }
+                },
+            horizontalArrangement = horizontalArrangement,
             content = content
         )
 
@@ -136,6 +217,20 @@ fun ChipRowWithArrows(
             }
         }
     }
+}
+
+@Composable
+fun ChipRowWithArrows(
+    showArrows: Boolean,
+    modifier: Modifier = Modifier,
+    content: LazyListScope.() -> Unit
+) {
+    HorizontalRowWithArrows(
+        showArrows = showArrows,
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        content = content
+    )
 }
 
 @Composable

@@ -41,7 +41,7 @@ internal object DesktopStreamProxy {
     private val recentIds = ArrayDeque<String>()
 
     private val client: HttpClient by lazy {
-        System.setProperty("java.net.preferIPv4Stack", "true")
+        runCatching { System.setProperty("java.net.preferIPv4Stack", "true") }
         HttpClient(OkHttp) {
             engine {
                 config {
@@ -56,6 +56,24 @@ internal object DesktopStreamProxy {
                 }
             }
         }
+    }
+
+    private val defaultDnsClient: HttpClient by lazy {
+        HttpClient(OkHttp) {
+            engine {
+                config {
+                    followRedirects(true)
+                    followSslRedirects(true)
+                    retryOnConnectionFailure(true)
+                }
+            }
+        }
+    }
+
+    private fun clientForUrl(url: String): HttpClient {
+        val ipParam = Regex("[?&]ip=([^&]+)").find(url)?.groupValues?.getOrNull(1)
+        val isIpv6Bound = ipParam != null && (ipParam.contains(':') || ipParam.contains("%3A", ignoreCase = true))
+        return if (isIpv6Bound) defaultDnsClient else client
     }
 
     private val executor = Executors.newCachedThreadPool { runnable ->
@@ -161,7 +179,7 @@ internal object DesktopStreamProxy {
     private fun handleHead(entry: StreamEntry, out: OutputStream) {
         val meta = runBlocking {
             runCatching {
-                client.prepareHead(entry.upstreamUrl) {
+                clientForUrl(entry.upstreamUrl).prepareHead(entry.upstreamUrl) {
                     applyUpstreamHeaders(entry.headers, range = null)
                 }.execute { resp ->
                     Triple(
@@ -219,7 +237,7 @@ internal object DesktopStreamProxy {
 
             runBlocking {
                 runCatching {
-                    client.prepareGet(entry.upstreamUrl) {
+                    clientForUrl(entry.upstreamUrl).prepareGet(entry.upstreamUrl) {
                         applyUpstreamHeaders(entry.headers, attemptRange)
                     }.execute { resp ->
                         val status = resp.status.value

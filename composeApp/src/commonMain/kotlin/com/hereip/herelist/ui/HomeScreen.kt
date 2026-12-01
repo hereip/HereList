@@ -3,6 +3,7 @@ package com.hereip.herelist.ui
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,8 +20,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -109,8 +110,13 @@ fun HomeScreen(
         }
     }
 
+    val homeListState = rememberLazyListState()
+
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        state = homeListState,
+        modifier = modifier
+            .fillMaxSize()
+            .mouseDragScroll(homeListState, Orientation.Vertical),
         contentPadding = PaddingValues(
             start = if (isWideScreen) 32.dp else 20.dp,
             end = if (isWideScreen) 32.dp else 20.dp,
@@ -273,7 +279,8 @@ fun HomeScreen(
                         }
                     }
                 } else {
-                    LazyRow(
+                    HorizontalRowWithArrows(
+                        showArrows = isWideScreen || !isAndroidPlatform,
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
@@ -413,7 +420,8 @@ fun HomeScreen(
                         }
                     } else if (shelf.cards.isNotEmpty()) {
                         item(key = "shelf_cards_${shelf.id}") {
-                            LazyRow(
+                            HorizontalRowWithArrows(
+                                showArrows = isWideScreen || !isAndroidPlatform,
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
@@ -485,11 +493,15 @@ fun BrowseCollectionSheet(
                 )
             }
 
+            val collectionListState = rememberLazyListState()
+
             LazyColumn(
+                state = collectionListState,
                 modifier = Modifier
                     .widthIn(max = 820.dp)
                     .weight(1f)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .mouseDragScroll(collectionListState, Orientation.Vertical),
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
