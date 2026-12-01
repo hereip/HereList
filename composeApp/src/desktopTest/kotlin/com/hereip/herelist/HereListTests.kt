@@ -362,6 +362,88 @@ class HereListTests {
         assertEquals("6 мин", ListeningStatsCalculator.formatDuration(390_000L))
     }
 
+    @Test
+    fun edgeCdpWebSocketReadsCookiesFromJvmHttpClient() {
+        val exe = DesktopWebViewSignInSession.findWebViewHostExecutable() ?: return
+        val port = java.net.ServerSocket(0).use { it.localPort }
+        val tmpDir = java.io.File(
+            System.getProperty("java.io.tmpdir"),
+            "herelist_cdp_test_${java.util.UUID.randomUUID().toString().replace("-", "")}"
+        )
+        tmpDir.mkdirs()
+
+        // Local loopback HTTP server that sets a cookie on load
+        val cookieServer = java.net.ServerSocket(0, 8, java.net.InetAddress.getLoopbackAddress())
+        val serverThread = kotlin.concurrent.thread(start = true, isDaemon = true) {
+            while (!cookieServer.isClosed) {
+                val sock = runCatching { cookieServer.accept() }.getOrNull() ?: break
+                runCatching {
+                    sock.use { s ->
+                        val br = s.getInputStream().bufferedReader(Charsets.ISO_8859_1)
+                        while (true) {
+                            val line = br.readLine() ?: break
+                            if (line.isEmpty()) break
+                        }
+                        val resp = "HTTP/1.1 200 OK\r\n" +
+                            "Set-Cookie: hl_cdp_probe=ok; Path=/\r\n" +
+                            "Content-Type: text/html\r\n" +
+                            "Content-Length: 12\r\n" +
+                            "Connection: close\r\n\r\n<html></html>"
+                        s.getOutputStream().write(resp.toByteArray(Charsets.ISO_8859_1))
+                        s.getOutputStream().flush()
+                    }
+                }
+            }
+        }
+
+        val proc = ProcessBuilder(
+            listOf(
+                exe,
+                "--headless=new",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--user-data-dir=${tmpDir.absolutePath}",
+                "--remote-debugging-port=$port",
+                "--remote-allow-origins=*",
+                "http://127.0.0.1:${cookieServer.localPort}/"
+            )
+        ).start()
+
+        try {
+            val http = java.net.http.HttpClient.newBuilder()
+                .proxy(java.net.ProxySelector.of(null))
+                .connectTimeout(java.time.Duration.ofSeconds(3))
+                .build()
+
+            var reply: String? = null
+            val deadline = System.currentTimeMillis() + 8_000L
+            while (System.currentTimeMillis() < deadline && reply == null) {
+                val targets = DesktopWebViewSignInSession.fetchCdpTargets(http, port)
+                val pageWs = targets.firstOrNull { !it.second.isNullOrBlank() }?.second
+                if (!pageWs.isNullOrBlank()) {
+                    val raw = DesktopWebViewSignInSession.queryCdpCommand(http, pageWs, "Network.getAllCookies")
+                    if (!raw.isNullOrBlank() && raw.contains("hl_cdp_probe")) {
+                        reply = raw
+                        break
+                    }
+                }
+                Thread.sleep(250)
+            }
+            assertNotNull(reply, "Expected JVM CDP WebSocket to read cookies from Edge/Chrome page target")
+            assertTrue(reply.contains("hl_cdp_probe"))
+        } finally {
+            runCatching {
+                proc.destroy()
+                if (!proc.waitFor(1200, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                    proc.destroyForcibly()
+                }
+            }
+            runCatching { cookieServer.close() }
+            serverThread.interrupt()
+            runCatching { tmpDir.deleteRecursively() }
+        }
+    }
+
     private fun buildSilentWavBytes(durationSec: Int, sampleRate: Int = 22050): ByteArray {
         val numSamples = durationSec * sampleRate
         val dataSize = numSamples * 2

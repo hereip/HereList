@@ -10,6 +10,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
+import java.net.ProxySelector
 import java.net.ServerSocket
 import java.net.URI
 import java.net.http.HttpClient
@@ -66,6 +67,7 @@ internal class DesktopWebViewSignInSession {
             "--app=$startUrl",
             "--user-data-dir=${tempProfile.absolutePath}",
             "--remote-debugging-port=$port",
+            "--remote-allow-origins=*",
             "--window-size=480,740",
             "--no-first-run",
             "--no-default-browser-check",
@@ -84,6 +86,7 @@ internal class DesktopWebViewSignInSession {
         process = proc
 
         val http = HttpClient.newBuilder()
+            .proxy(ProxySelector.of(null))
             .connectTimeout(Duration.ofSeconds(3))
             .build()
 
@@ -92,10 +95,8 @@ internal class DesktopWebViewSignInSession {
             while (isActive && proc.isAlive) {
                 val targets = fetchCdpTargets(http, port)
                 val activeUrls = targets.mapNotNull { it.first }
-                val onMusicPage = activeUrls.any { url ->
-                    val lower = url.lowercase()
-                    lower.startsWith("https://music.youtube.com") || lower.startsWith("https://www.youtube.com")
-                }
+                val musicTarget = targets.firstOrNull { (url, _) -> isYouTubeHostUrl(url) }
+                val onMusicPage = musicTarget != null
 
                 val statusText = when {
                     onMusicPage -> "Переход на YouTube Music, захват сессии…"
@@ -110,18 +111,30 @@ internal class DesktopWebViewSignInSession {
 
                 val shouldPollCookies = onMusicPage || forceCheckRequested
                 if (shouldPollCookies) {
-                    val wsUrl = fetchBrowserWsUrl(http, port) ?: targets.firstOrNull { !it.second.isNullOrBlank() }?.second
-                    if (!wsUrl.isNullOrBlank()) {
-                        val rawCookiesJson = queryCdpAllCookies(http, wsUrl)
-                        if (!rawCookiesJson.isNullOrBlank()) {
-                            val captured = parseCdpCookiesResponse(
-                                jsonText = rawCookiesJson,
-                                requireLoginSidCookie = !forceCheckRequested || !onMusicPage
-                            )
-                            if (captured != null) {
-                                onEvent(WebViewSignInEvent.Success(captured.cookieHeader, captured.sapisid))
-                                return@withContext
-                            }
+                    val pageWsUrl = musicTarget?.second ?: targets.firstOrNull { !it.second.isNullOrBlank() }?.second
+                    val rawCookiesJson = when {
+                        !pageWsUrl.isNullOrBlank() -> queryCdpCommand(
+                            http = http,
+                            wsUrl = pageWsUrl,
+                            method = "Network.getAllCookies"
+                        )
+                        else -> null
+                    } ?: fetchBrowserWsUrl(http, port)?.let { browserWs ->
+                        queryCdpCommand(
+                            http = http,
+                            wsUrl = browserWs,
+                            method = "Storage.getCookies"
+                        )
+                    }
+
+                    if (!rawCookiesJson.isNullOrBlank()) {
+                        val captured = parseCdpCookiesResponse(
+                            jsonText = rawCookiesJson,
+                            requireLoginSidCookie = !onMusicPage
+                        )
+                        if (captured != null) {
+                            onEvent(WebViewSignInEvent.Success(captured.cookieHeader, captured.sapisid))
+                            return@withContext
                         }
                     }
                     forceCheckRequested = false
@@ -180,7 +193,7 @@ internal class DesktopWebViewSignInSession {
             return candidates.firstOrNull { File(it).isFile }
         }
 
-        private fun fetchBrowserWsUrl(http: HttpClient, port: Int): String? {
+        internal fun fetchBrowserWsUrl(http: HttpClient, port: Int): String? {
             return runCatching {
                 val req = HttpRequest.newBuilder(URI("http://127.0.0.1:$port/json/version"))
                     .timeout(Duration.ofSeconds(2))
@@ -192,7 +205,7 @@ internal class DesktopWebViewSignInSession {
             }.getOrNull()
         }
 
-        private fun fetchCdpTargets(http: HttpClient, port: Int): List<Pair<String?, String?>> {
+        internal fun fetchCdpTargets(http: HttpClient, port: Int): List<Pair<String?, String?>> {
             return runCatching {
                 val req = HttpRequest.newBuilder(URI("http://127.0.0.1:$port/json/list"))
                     .timeout(Duration.ofSeconds(2))
@@ -212,21 +225,37 @@ internal class DesktopWebViewSignInSession {
             }.getOrDefault(emptyList())
         }
 
-        private fun queryCdpAllCookies(http: HttpClient, wsUrl: String): String? {
+        private fun isYouTubeHostUrl(url: String?): Boolean {
+            if (url.isNullOrBlank()) return false
+            val host = runCatching { URI(url).host?.lowercase() }.getOrNull() ?: return false
+            return host == "music.youtube.com" || host == "www.youtube.com" || host == "youtube.com"
+        }
+
+        internal fun queryCdpCommand(http: HttpClient, wsUrl: String, method: String): String? {
             return runCatching {
                 val resultFuture = CompletableFuture<String?>()
                 val sb = StringBuilder()
                 val listener = object : WebSocket.Listener {
                     override fun onOpen(webSocket: WebSocket) {
                         webSocket.request(1)
-                        webSocket.sendText("""{"id":1,"method":"Network.getAllCookies"}""", true)
+                        webSocket.sendText("""{"id":1,"method":"$method"}""", true)
                     }
 
                     override fun onText(webSocket: WebSocket, data: CharSequence, last: Boolean): CompletionStage<*>? {
                         sb.append(data)
                         if (last) {
-                            resultFuture.complete(sb.toString())
-                            webSocket.sendClose(WebSocket.NORMAL_CLOSURE, "done")
+                            val full = sb.toString()
+                            sb.setLength(0)
+                            val isMatchingReply = runCatching {
+                                val obj = json.parseToJsonElement(full).jsonObject
+                                obj["id"]?.jsonPrimitive?.content == "1"
+                            }.getOrDefault(false)
+                            if (isMatchingReply) {
+                                resultFuture.complete(full)
+                                webSocket.sendClose(WebSocket.NORMAL_CLOSURE, "done")
+                            } else {
+                                webSocket.request(1)
+                            }
                         } else {
                             webSocket.request(1)
                         }
