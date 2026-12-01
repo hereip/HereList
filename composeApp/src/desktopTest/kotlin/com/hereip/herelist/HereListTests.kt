@@ -9,6 +9,7 @@ import com.hereip.herelist.network.StreamResolution
 import com.hereip.herelist.network.YouTubeMusicClient
 import com.hereip.herelist.player.createPlatformAudioPlayer
 import com.hereip.herelist.settings.AudioQuality
+import com.hereip.herelist.theme.DesktopMatugenThemeManager
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -44,6 +45,34 @@ class HereListTests {
         val auth = SapisidAuth.buildAuthorizationHeader(parsed.sapisid, 1700000000L)
         assertTrue(auth.startsWith("SAPISIDHASH 1700000000_"))
         assertEquals(63, auth.length)
+
+        // Firefox Copy as cURL (Windows cmd caret escapes + capitalized Cookie)
+        val firefoxWinCurl = """
+            curl ^"https://music.youtube.com/youtubei/v1/browse^" ^
+              -H ^"User-Agent: Mozilla/5.0^" ^
+              -H ^"Cookie: VISITOR_INFO1_LIVE=abc; __Secure-3PAPISID=ff_3p_123/xyz^"
+        """.trimIndent()
+        val parsedFfWin = CookieParser.parseInput(firefoxWinCurl)
+        assertNotNull(parsedFfWin)
+        assertEquals("ff_3p_123/xyz", parsedFfWin.sapisid)
+
+        // Firefox Copy as cURL (POSIX with $'...') and multiline Copy Request Headers
+        val firefoxHeaders = """
+            POST /youtubei/v1/browse HTTP/2
+            Host: music.youtube.com
+            User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0
+            Cookie: SID=s1; SAPISID=ff_hdr_999/abc
+            X-Goog-AuthUser: 0
+        """.trimIndent()
+        val parsedFfHdr = CookieParser.parseInput(firefoxHeaders)
+        assertNotNull(parsedFfHdr)
+        assertEquals("ff_hdr_999/abc", parsedFfHdr.sapisid)
+
+        // Firefox Cookie-Editor JSON export
+        val firefoxJson = """[{"domain":".youtube.com","name":"__Secure-3PAPISID","value":"ff_json_777/pq"},{"domain":".youtube.com","name":"SID","value":"sid_json"}]"""
+        val parsedFfJson = CookieParser.parseInput(firefoxJson)
+        assertNotNull(parsedFfJson)
+        assertEquals("ff_json_777/pq", parsedFfJson.sapisid)
     }
 
     @Test
@@ -57,6 +86,26 @@ class HereListTests {
             """{"continuations":[{"nextContinuationData":{"continuation":"TOKEN_LEGACY_172"}}]}"""
         ).jsonObject
         assertEquals("TOKEN_LEGACY_172", YouTubeMusicClient.extractBrowseContinuationToken(legacyJson))
+    }
+
+    @Test
+    fun parsesMatugenHexJsonColorScheme() {
+        val sampleMatugen = """
+            {
+              "colors": {
+                "primary": { "dark": { "color": "#bac3ff" }, "light": { "color": "#515b92" } },
+                "on_primary": { "dark": { "color": "#222c61" }, "light": { "color": "#ffffff" } },
+                "background": { "dark": { "color": "#121318" }, "light": { "color": "#fbf8ff" } },
+                "surface": { "dark": { "color": "#121318" }, "light": { "color": "#fbf8ff" } },
+                "surface_container_low": { "dark": { "color": "#1b1b21" }, "light": { "color": "#f2f0f7" } }
+              }
+            }
+        """.trimIndent()
+        val dark = DesktopMatugenThemeManager.parseMatugenColorScheme(sampleMatugen, isDarkTheme = true)
+        val light = DesktopMatugenThemeManager.parseMatugenColorScheme(sampleMatugen, isDarkTheme = false)
+        assertNotNull(dark)
+        assertNotNull(light)
+        assertEquals(0xFFBAC3FF.toInt(), dark.primary.value.toInt().let { ((dark.primary.alpha * 255).toInt() shl 24) or ((dark.primary.red * 255).toInt() shl 16) or ((dark.primary.green * 255).toInt() shl 8) or (dark.primary.blue * 255).toInt() })
     }
 
     @Test

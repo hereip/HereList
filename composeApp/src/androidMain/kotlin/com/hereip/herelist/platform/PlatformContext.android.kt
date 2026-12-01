@@ -222,3 +222,7 @@ actual fun openExternalUrl(url: String) {
         ctx.startActivity(intent)
     }
 }
+
+actual fun inspectDesktopEnvironment(): DesktopEnvironmentInfo = DesktopEnvironmentInfo()
+
+actual fun refreshDesktopMatugenPalette() = Unit

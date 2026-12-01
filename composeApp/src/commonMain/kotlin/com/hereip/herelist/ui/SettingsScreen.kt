@@ -58,6 +58,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -71,13 +72,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hereip.herelist.auth.YouTubeAccountSession
+import com.hereip.herelist.platform.DesktopEnvironmentInfo
+import com.hereip.herelist.platform.inspectDesktopEnvironment
 import com.hereip.herelist.platform.isAndroidPlatform
 import com.hereip.herelist.platform.isBatteryOptimizationIgnored
 import com.hereip.herelist.platform.isNotificationPermissionGranted
 import com.hereip.herelist.platform.openExternalUrl
+import com.hereip.herelist.platform.refreshDesktopMatugenPalette
 import com.hereip.herelist.platform.rememberPlatformResumeTick
 import com.hereip.herelist.platform.requestIgnoreBatteryOptimizations
 import com.hereip.herelist.platform.requestNotificationPermission
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.hereip.herelist.settings.AppSettings
 import com.hereip.herelist.settings.AudioQuality
 import com.hereip.herelist.settings.ColorSourceMode
@@ -656,6 +662,62 @@ fun SettingsScreen(
                                         }) {
                                             Text("Отключить")
                                         }
+                                    }
+                                }
+                            }
+                        } else {
+                            var desktopRefresh by remember { mutableIntStateOf(0) }
+                            var desktopEnv by remember { mutableStateOf(DesktopEnvironmentInfo()) }
+                            LaunchedEffect(desktopRefresh) {
+                                desktopEnv = withContext(Dispatchers.IO) { inspectDesktopEnvironment() }
+                            }
+                            SettingsSectionCard(
+                                title = "Среда ПК: Matugen и ffplay",
+                                icon = Icons.Rounded.Palette
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                        Text("Палитра Matugen", fontWeight = FontWeight.Medium)
+                                        Text(
+                                            text = if (desktopEnv.matugenAvailable) {
+                                                "Активен (${desktopEnv.matugenVersion ?: "matugen"}) — тема берётся из обоев"
+                                            } else {
+                                                "matugen не найден (используется встроенный анализатор обоев)"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    FilledTonalButton(onClick = {
+                                        refreshDesktopMatugenPalette()
+                                        desktopRefresh += 1
+                                    }) {
+                                        Text("Обновить")
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                        Text("Аудиодвижок ffplay", fontWeight = FontWeight.Medium)
+                                        Text(
+                                            text = if (desktopEnv.ffplayAvailable) {
+                                                "Найден в системе и готов к воспроизведению"
+                                            } else {
+                                                "Не найден — установите FFmpeg (winget install Gyan.FFmpeg)"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    FilledTonalButton(onClick = { desktopRefresh += 1 }) {
+                                        Text("Проверить")
                                     }
                                 }
                             }

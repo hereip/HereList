@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -34,6 +35,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import java.awt.Desktop
+import java.awt.Toolkit
+import java.awt.datatransfer.DataFlavor
 import java.net.URI
 
 actual fun currentEpochMillis(): Long = System.currentTimeMillis()
@@ -105,24 +108,50 @@ actual fun YouTubeSignInDialog(
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "1. Откройте music.youtube.com и войдите в свой Google-аккаунт.\n" +
-                                "2. Нажмите F12 → Network → выберите любой запрос к youtubei/v1 → Copy as cURL (или скопируйте заголовок Cookie).\n" +
-                                "3. Вставьте сюда — клиент сам извлечёт SAPISID и проверит статус аккаунта (Free / Premium).",
+                            text = "1. Откройте music.youtube.com в Firefox, Chrome или Edge и войдите в аккаунт Google.\n" +
+                                "2. Нажмите F12 → Сеть (Network) → выберите запрос browse или next → ПКМ → «Копировать как cURL» (Windows или POSIX) / «Копировать заголовки запроса».\n" +
+                                "3. Также поддерживаются JSON из Cookie-Editor, таблица cookies из F12 → Хранилище и строка Cookie.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(Modifier.height(4.dp))
-                        FilledTonalButton(
-                            onClick = {
-                                runCatching {
-                                    if (Desktop.isDesktopSupported()) {
-                                        Desktop.getDesktop().browse(URI("https://music.youtube.com"))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            FilledTonalButton(
+                                onClick = {
+                                    runCatching {
+                                        if (Desktop.isDesktopSupported()) {
+                                            Desktop.getDesktop().browse(URI("https://music.youtube.com"))
+                                        }
                                     }
                                 }
+                            ) {
+                                Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null)
+                                Text("  music.youtube.com")
                             }
-                        ) {
-                            Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null)
-                            Text("  Открыть music.youtube.com")
+                            FilledTonalButton(
+                                onClick = {
+                                    val clip = runCatching {
+                                        val clipboard = Toolkit.getDefaultToolkit().systemClipboard
+                                        if (clipboard.isDataFlavorAvailable(DataFlavor.stringFlavor)) {
+                                            clipboard.getData(DataFlavor.stringFlavor) as? String
+                                        } else {
+                                            null
+                                        }
+                                    }.getOrNull()
+                                    if (!clip.isNullOrBlank()) {
+                                        input = clip
+                                        errorMessage = null
+                                    } else {
+                                        errorMessage = "Буфер обмена пуст или не содержит текст."
+                                    }
+                                }
+                            ) {
+                                Icon(Icons.Rounded.ContentPaste, contentDescription = null)
+                                Text("  Вставить")
+                            }
                         }
                     }
                 }
@@ -137,8 +166,8 @@ actual fun YouTubeSignInDialog(
                         .fillMaxWidth()
                         .height(140.dp),
                     shape = RoundedCornerShape(18.dp),
-                    label = { Text("Cookie / Copy as cURL / cookies.txt") },
-                    placeholder = { Text("Вставьте cURL или SAPISID=...; __Secure-3PAPISID=...") }
+                    label = { Text("cURL / Заголовки / Cookie / JSON") },
+                    placeholder = { Text("Вставьте скопированное из Firefox/Chrome (cURL, Headers, JSON или SAPISID=...)") }
                 )
 
                 if (errorMessage != null) {

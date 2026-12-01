@@ -27,4 +27,14 @@ expect fun isBatteryOptimizationIgnored(): Boolean
 
 expect fun requestIgnoreBatteryOptimizations()
 
+data class DesktopEnvironmentInfo(
+    val matugenAvailable: Boolean = false,
+    val matugenVersion: String? = null,
+    val ffplayAvailable: Boolean = false
+)
+
+expect fun inspectDesktopEnvironment(): DesktopEnvironmentInfo
+
+expect fun refreshDesktopMatugenPalette()
+
 expect fun openExternalUrl(url: String)

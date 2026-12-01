@@ -233,27 +233,31 @@ private class DesktopPlatformAudioPlayer : PlatformAudioPlayer {
         ffplayProcess?.destroyForcibly()
         ffplayProcess = null
     }
+}
 
-    private fun resolveFfplayExecutable(): String? {
-        val candidates = buildList {
-            add("ffplay")
-            val localAppData = System.getenv("LOCALAPPDATA")
-            if (!localAppData.isNullOrBlank()) {
-                add("$localAppData\\Microsoft\\WinGet\\Links\\ffplay.exe")
-            }
-            add("C:\\ffmpeg\\bin\\ffplay.exe")
-            add("C:\\Program Files\\ffmpeg\\bin\\ffplay.exe")
+internal fun resolveFfplayExecutable(): String? {
+    val userHome = System.getProperty("user.home").orEmpty()
+    val localAppData = System.getenv("LOCALAPPDATA").orEmpty()
+    val candidates = buildList {
+        add("ffplay")
+        if (localAppData.isNotBlank()) {
+            add("$localAppData\\Microsoft\\WinGet\\Links\\ffplay.exe")
         }
-        for (candidate in candidates) {
-            if (candidate != "ffplay" && !File(candidate).exists()) continue
-            val ok = runCatching {
-                val p = ProcessBuilder(candidate, "-version")
-                    .redirectErrorStream(true)
-                    .start()
-                p.waitFor() == 0
-            }.getOrDefault(false)
-            if (ok) return candidate
+        if (userHome.isNotBlank()) {
+            add("$userHome\\scoop\\shims\\ffplay.exe")
         }
-        return null
+        add("C:\\ffmpeg\\bin\\ffplay.exe")
+        add("C:\\Program Files\\ffmpeg\\bin\\ffplay.exe")
     }
+    for (candidate in candidates) {
+        if (candidate != "ffplay" && !File(candidate).exists()) continue
+        val ok = runCatching {
+            val p = ProcessBuilder(candidate, "-version")
+                .redirectErrorStream(true)
+                .start()
+            p.waitFor() == 0
+        }.getOrDefault(false)
+        if (ok) return candidate
+    }
+    return null
 }

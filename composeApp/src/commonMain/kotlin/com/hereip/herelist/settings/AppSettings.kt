@@ -11,7 +11,7 @@ enum class ThemeMode(val label: String) {
 
 @Serializable
 enum class ColorSourceMode(val label: String, val description: String) {
-    WALLPAPER("С обоев", "Material You / палитра системы"),
+    WALLPAPER("С обоев", "Material You / Matugen (ПК)"),
     DYNAMIC_TRACK("Обложка трека", "Палитра активного трека"),
     CUSTOM("Вручную", "Выбранный акцентный цвет")
 }

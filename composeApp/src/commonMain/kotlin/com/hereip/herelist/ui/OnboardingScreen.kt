@@ -47,8 +47,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -58,12 +60,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hereip.herelist.auth.YouTubeAccountSession
+import com.hereip.herelist.platform.DesktopEnvironmentInfo
+import com.hereip.herelist.platform.inspectDesktopEnvironment
 import com.hereip.herelist.platform.isAndroidPlatform
 import com.hereip.herelist.platform.isBatteryOptimizationIgnored
 import com.hereip.herelist.platform.isNotificationPermissionGranted
+import com.hereip.herelist.platform.refreshDesktopMatugenPalette
 import com.hereip.herelist.platform.rememberPlatformResumeTick
 import com.hereip.herelist.platform.requestIgnoreBatteryOptimizations
 import com.hereip.herelist.platform.requestNotificationPermission
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.hereip.herelist.settings.AppSettings
 import com.hereip.herelist.settings.AudioQuality
 import com.hereip.herelist.settings.ColorSourceMode
@@ -87,6 +94,13 @@ fun OnboardingScreen(
     val resumeTick = rememberPlatformResumeTick()
     val notificationsGranted = remember(resumeTick, refreshNonce) { isNotificationPermissionGranted() }
     val batteryUnrestricted = remember(resumeTick, refreshNonce) { isBatteryOptimizationIgnored() }
+    var desktopEnv by remember { mutableStateOf(DesktopEnvironmentInfo()) }
+
+    LaunchedEffect(refreshNonce) {
+        if (!isAndroidPlatform) {
+            desktopEnv = withContext(Dispatchers.IO) { inspectDesktopEnvironment() }
+        }
+    }
 
     Surface(
         modifier = modifier.fillMaxSize(),
@@ -230,7 +244,14 @@ fun OnboardingScreen(
                                                     }
                                                 },
                                                 enabled = enabled,
-                                                label = { Text(source.label) }
+                                                label = {
+                                                    val label = if (!isAndroidPlatform && source == ColorSourceMode.WALLPAPER && desktopEnv.matugenAvailable) {
+                                                        "Обои (Matugen)"
+                                                    } else {
+                                                        source.label
+                                                    }
+                                                    Text(label)
+                                                }
                                             )
                                         }
                                     }
@@ -261,59 +282,107 @@ fun OnboardingScreen(
                         }
 
                         1 -> {
-                            Text(
-                                text = "Разрешения и фоновая работа",
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = if (isAndroidPlatform) {
-                                    "Эти разрешения нужны для плеера в уведомлениях и стабильного звука при выключенном экране."
-                                } else {
-                                    "На компьютере все системные разрешения для воспроизведения уже активны."
-                                },
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-
-                            PermissionSetupCard(
-                                icon = Icons.Rounded.NotificationsActive,
-                                title = "Уведомления и мини-плеер",
-                                description = "Позволяет показывать обложку трека и кнопки переключения в шторке и на экране блокировки.",
-                                granted = notificationsGranted,
-                                grantedLabel = "Разрешено",
-                                pendingLabel = "Требуется",
-                                actionLabel = "Разрешить уведомления",
-                                onAction = {
-                                    requestNotificationPermission()
-                                    refreshNonce += 1
-                                }
-                            )
-
-                            PermissionSetupCard(
-                                icon = Icons.Rounded.BatteryChargingFull,
-                                title = "Отключить энергосбережение",
-                                description = "Добавляет HereList в исключения оптимизации батареи Android, чтобы музыка не обрывалась в фоне при блокировке экрана.",
-                                granted = batteryUnrestricted,
-                                grantedLabel = "Оптимизация отключена",
-                                pendingLabel = "Ограничено системой",
-                                actionLabel = "Отключить энергосбережение",
-                                onAction = {
-                                    requestIgnoreBatteryOptimizations()
-                                    refreshNonce += 1
-                                }
-                            )
-
                             if (isAndroidPlatform) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.End
-                                ) {
-                                    TextButton(onClick = { refreshNonce += 1 }) {
-                                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Обновить статус")
+                                Text(
+                                    text = "Разрешения и фоновая работа",
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Эти разрешения нужны для плеера в уведомлениях и стабильного звука при выключенном экране.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+
+                                PermissionSetupCard(
+                                    icon = Icons.Rounded.NotificationsActive,
+                                    title = "Уведомления и мини-плеер",
+                                    description = "Позволяет показывать обложку трека и кнопки переключения в шторке и на экране блокировки.",
+                                    granted = notificationsGranted,
+                                    grantedLabel = "Разрешено",
+                                    pendingLabel = "Требуется",
+                                    actionLabel = "Разрешить уведомления",
+                                    onAction = {
+                                        requestNotificationPermission()
+                                        refreshNonce += 1
                                     }
+                                )
+
+                                PermissionSetupCard(
+                                    icon = Icons.Rounded.BatteryChargingFull,
+                                    title = "Отключить энергосбережение",
+                                    description = "Добавляет HereList в исключения оптимизации батареи Android, чтобы музыка не обрывалась в фоне при блокировке экрана.",
+                                    granted = batteryUnrestricted,
+                                    grantedLabel = "Оптимизация отключена",
+                                    pendingLabel = "Ограничено системой",
+                                    actionLabel = "Отключить энергосбережение",
+                                    onAction = {
+                                        requestIgnoreBatteryOptimizations()
+                                        refreshNonce += 1
+                                    }
+                                )
+                            } else {
+                                Text(
+                                    text = "Среда ПК: Matugen и аудиодвижок",
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Проверьте интеграцию с палитрой Matugen и наличие аудиодвижка ffplay на вашем компьютере.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+
+                                PermissionSetupCard(
+                                    icon = Icons.Rounded.Palette,
+                                    title = "Палитра обоев Matugen",
+                                    description = if (desktopEnv.matugenAvailable) {
+                                        "Обнаружен ${desktopEnv.matugenVersion ?: "matugen"}. HereList может строить точную Material You палитру прямо из обоев рабочего стола."
+                                    } else {
+                                        "Matugen не найден в системе. Используется встроенный извлекатель оттенков обоев; вы можете установить matugen позже."
+                                    },
+                                    granted = desktopEnv.matugenAvailable,
+                                    grantedLabel = desktopEnv.matugenVersion ?: "Matugen активен",
+                                    pendingLabel = "Встроенный режим",
+                                    actionLabel = "Пересчитать палитру с обоев",
+                                    showActionWhenGranted = true,
+                                    onAction = {
+                                        refreshDesktopMatugenPalette()
+                                        onUpdateSettings(
+                                            settings.copy(
+                                                appearance = settings.appearance.copy(
+                                                    colorSourceMode = ColorSourceMode.WALLPAPER
+                                                )
+                                            )
+                                        )
+                                        refreshNonce += 1
+                                    }
+                                )
+
+                                PermissionSetupCard(
+                                    icon = Icons.Rounded.GraphicEq,
+                                    title = "Аудиодвижок ffplay (FFmpeg)",
+                                    description = if (desktopEnv.ffplayAvailable) {
+                                        "ffplay найден и готов к декодированию аудиопотоков YouTube Music с управлением скоростью и громкостью."
+                                    } else {
+                                        "Установите FFmpeg (например, winget install Gyan.FFmpeg), чтобы воспроизводить музыку на Windows."
+                                    },
+                                    granted = desktopEnv.ffplayAvailable,
+                                    grantedLabel = "Готов к работе",
+                                    pendingLabel = "Не найден",
+                                    actionLabel = "Проверить ffplay снова",
+                                    onAction = { refreshNonce += 1 }
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                TextButton(onClick = { refreshNonce += 1 }) {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Обновить статус")
                                 }
                             }
                         }
@@ -479,6 +548,7 @@ private fun PermissionSetupCard(
     grantedLabel: String,
     pendingLabel: String,
     actionLabel: String,
+    showActionWhenGranted: Boolean = false,
     onAction: () -> Unit
 ) {
     Card(
@@ -545,7 +615,7 @@ private fun PermissionSetupCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            if (!granted) {
+            if (!granted || showActionWhenGranted) {
                 FilledTonalButton(onClick = onAction) {
                     Text(actionLabel)
                 }
