@@ -1,0 +1,259 @@
+package com.hereip.herelist.player
+
+import com.hereip.herelist.data.Track
+import com.hereip.herelist.settings.EqPreset
+import java.io.File
+import kotlin.concurrent.thread
+
+actual fun createPlatformAudioPlayer(): PlatformAudioPlayer = DesktopPlatformAudioPlayer()
+
+private class DesktopPlatformAudioPlayer : PlatformAudioPlayer {
+    private var currentTrack: Track? = null
+    private var currentStreamUrl: String? = null
+    private var currentStreamHeaders: Map<String, String> = emptyMap()
+
+    @Volatile private var isPlayingState: Boolean = false
+    @Volatile private var positionMs: Long = 0L
+    @Volatile private var durationMs: Long = 0L
+    @Volatile private var completedTrackId: String? = null
+    @Volatile private var statusMessage: String = "Выберите трек"
+
+    @Volatile private var volume: Float = 0.85f
+    @Volatile private var speed: Float = 1.0f
+    @Volatile private var eqPreset: EqPreset = EqPreset.FLAT
+
+    private var workerThread: Thread? = null
+    private var ffplayProcess: Process? = null
+    private val ffplayExecutable: String? by lazy { resolveFfplayExecutable() }
+
+    override fun loadStreamUrl(
+        track: Track,
+        streamUrl: String,
+        headers: Map<String, String>,
+        autoPlay: Boolean
+    ) {
+        stopPlaybackWorkers()
+        currentTrack = track
+        currentStreamUrl = streamUrl
+        currentStreamHeaders = headers
+        completedTrackId = null
+        positionMs = 0L
+        durationMs = track.durationMs.coerceAtLeast(1000L)
+        statusMessage = if (ffplayExecutable != null) {
+            "Поток YouTube Music (ffplay)"
+        } else {
+            "Не найден ffplay/ffmpeg в системе для воспроизведения потока"
+        }
+        isPlayingState = autoPlay && ffplayExecutable != null
+        if (isPlayingState) startWorker()
+    }
+
+    override fun play() {
+        if (!isPlayingState && currentTrack != null && currentStreamUrl != null) {
+            if (ffplayExecutable == null) {
+                statusMessage = "Установите ffmpeg/ffplay для воспроизведения аудио на Windows"
+                return
+            }
+            isPlayingState = true
+            startWorker()
+        }
+    }
+
+    override fun pause() {
+        isPlayingState = false
+        stopPlaybackWorkers()
+    }
+
+    override fun stop() {
+        isPlayingState = false
+        stopPlaybackWorkers()
+        positionMs = 0L
+    }
+
+    override fun seekTo(positionMs: Long) {
+        val target = positionMs.coerceIn(0L, durationMs.coerceAtLeast(1L))
+        this.positionMs = target
+        if (isPlayingState && currentStreamUrl != null) {
+            stopPlaybackWorkers()
+            isPlayingState = true
+            startWorker()
+        }
+    }
+
+    override fun setVolume(volume: Float) {
+        val clamped = volume.coerceIn(0f, 1f)
+        val changed = kotlin.math.abs(this.volume - clamped) > 0.04f
+        this.volume = clamped
+        if (changed && isPlayingState && currentStreamUrl != null) {
+            stopPlaybackWorkers()
+            isPlayingState = true
+            startWorker()
+        }
+    }
+
+    override fun setSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.5f, 2.0f)
+        val changed = kotlin.math.abs(this.speed - clamped) > 0.01f
+        this.speed = clamped
+        if (changed && isPlayingState && currentStreamUrl != null) {
+            stopPlaybackWorkers()
+            isPlayingState = true
+            startWorker()
+        }
+    }
+
+    override fun setEqPreset(preset: EqPreset) {
+        val changed = this.eqPreset != preset
+        this.eqPreset = preset
+        if (changed && isPlayingState && currentStreamUrl != null) {
+            stopPlaybackWorkers()
+            isPlayingState = true
+            startWorker()
+        }
+    }
+
+    override fun snapshot(): AudioEngineSnapshot {
+        return AudioEngineSnapshot(
+            isPlaying = isPlayingState,
+            positionMs = positionMs,
+            durationMs = durationMs,
+            statusMessage = statusMessage,
+            completedTrackId = completedTrackId
+        )
+    }
+
+    override fun release() {
+        isPlayingState = false
+        stopPlaybackWorkers()
+    }
+
+    private fun startWorker() {
+        stopPlaybackWorkers()
+        val track = currentTrack ?: return
+        val streamUrl = currentStreamUrl ?: return
+        val exe = ffplayExecutable ?: return
+
+        val startSec = positionMs / 1000.0
+        val volInt = (volume * 100).toInt().coerceIn(0, 100)
+        val args = mutableListOf(
+            exe,
+            "-nodisp",
+            "-autoexit",
+            "-loglevel", "error"
+        )
+
+        val userAgent = currentStreamHeaders.entries.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value
+        if (!userAgent.isNullOrBlank()) {
+            args += listOf("-user_agent", userAgent)
+        }
+        val otherHeaders = currentStreamHeaders
+            .filterKeys { !it.equals("User-Agent", ignoreCase = true) }
+            .entries
+            .joinToString("\r\n") { "${it.key}: ${it.value}" }
+        if (otherHeaders.isNotBlank()) {
+            args += listOf("-headers", "$otherHeaders\r\n")
+        }
+
+        val audioFilters = mutableListOf<String>()
+        if (kotlin.math.abs(speed - 1.0f) > 0.01f) {
+            audioFilters += "atempo=$speed"
+        }
+        when (eqPreset) {
+            EqPreset.BASS_BOOST -> audioFilters += "bass=g=6"
+            EqPreset.VOCAL -> audioFilters += "equalizer=f=2200:t=q:w=1.2:g=4"
+            EqPreset.NIGHT -> audioFilters += "acompressor=threshold=-18dB:ratio=3"
+            EqPreset.FLAT -> Unit
+        }
+        if (audioFilters.isNotEmpty()) {
+            args += listOf("-af", audioFilters.joinToString(","))
+        }
+
+        if (startSec > 0.2) {
+            args += listOf("-ss", startSec.toString())
+        }
+        args += listOf("-volume", volInt.toString(), streamUrl)
+
+        val proc = runCatching {
+            ProcessBuilder(args)
+                .redirectErrorStream(true)
+                .start()
+        }.getOrNull()
+
+        if (proc == null) {
+            isPlayingState = false
+            statusMessage = "Не удалось запустить ffplay"
+            return
+        }
+        ffplayProcess = proc
+
+        val outputHolder = StringBuilder()
+        thread(start = true, isDaemon = true, name = "HereListFfplayLog") {
+            runCatching {
+                proc.inputStream.bufferedReader().use { reader ->
+                    outputHolder.append(reader.readText())
+                }
+            }
+        }
+
+        workerThread = thread(start = true, isDaemon = true, name = "HereListFfplayTracker") {
+            var lastTickNs = System.nanoTime()
+            while (isPlayingState && proc.isAlive && !Thread.currentThread().isInterrupted) {
+                val nowNs = System.nanoTime()
+                val elapsedMs = ((nowNs - lastTickNs) / 1_000_000.0 * speed).toLong()
+                lastTickNs = nowNs
+                positionMs = (positionMs + elapsedMs).coerceAtMost(durationMs)
+                if (positionMs >= durationMs) {
+                    isPlayingState = false
+                    completedTrackId = track.id
+                    break
+                }
+                runCatching { Thread.sleep(50) }
+            }
+            if (!proc.isAlive && isPlayingState) {
+                val code = runCatching { proc.exitValue() }.getOrDefault(-1)
+                if (positionMs >= durationMs - 2500L && code == 0) {
+                    isPlayingState = false
+                    completedTrackId = track.id
+                } else {
+                    isPlayingState = false
+                    val errText = outputHolder.toString().trim().lines().lastOrNull().orEmpty()
+                    statusMessage = if (errText.isNotEmpty()) {
+                        "Ошибка потока: $errText"
+                    } else {
+                        "Воспроизведение остановлено (код $code)"
+                    }
+                }
+            }
+        }
+    }
+
+    private fun stopPlaybackWorkers() {
+        workerThread?.interrupt()
+        workerThread = null
+        ffplayProcess?.destroyForcibly()
+        ffplayProcess = null
+    }
+
+    private fun resolveFfplayExecutable(): String? {
+        val candidates = buildList {
+            add("ffplay")
+            val localAppData = System.getenv("LOCALAPPDATA")
+            if (!localAppData.isNullOrBlank()) {
+                add("$localAppData\\Microsoft\\WinGet\\Links\\ffplay.exe")
+            }
+            add("C:\\ffmpeg\\bin\\ffplay.exe")
+            add("C:\\Program Files\\ffmpeg\\bin\\ffplay.exe")
+        }
+        for (candidate in candidates) {
+            if (candidate != "ffplay" && !File(candidate).exists()) continue
+            val ok = runCatching {
+                val p = ProcessBuilder(candidate, "-version")
+                    .redirectErrorStream(true)
+                    .start()
+                p.waitFor() == 0
+            }.getOrDefault(false)
+            if (ok) return candidate
+        }
+        return null
+    }
+}

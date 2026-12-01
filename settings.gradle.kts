@@ -1,7 +1,13 @@
 pluginManagement {
     repositories {
-        google()
         mavenCentral()
+        google {
+            content {
+                includeGroupByRegex("com\\.android.*")
+                includeGroupByRegex("androidx.*")
+                includeGroupByRegex("com\\.google.*")
+            }
+        }
         gradlePluginPortal()
     }
 }
@@ -9,8 +15,19 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
-        google()
         mavenCentral()
+        google {
+            content {
+                includeGroupByRegex("com\\.android.*")
+                includeGroupByRegex("androidx.*")
+                includeGroupByRegex("com\\.google.*")
+            }
+        }
+        maven("https://jitpack.io") {
+            content {
+                includeGroupByRegex("com\\.github\\.MetrolistGroup.*")
+            }
+        }
     }
 }
 

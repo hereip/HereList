@@ -2,6 +2,9 @@
 .gradle/
 build/
 **/build/
+release/
+*.apk
+*.jks
 
 # Android Studio / IntelliJ
 .idea/

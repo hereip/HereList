@@ -1,11 +1,11 @@
 package com.hereip.herelist
 
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.animateContentSize
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -16,529 +16,887 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Card
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Button
 import androidx.compose.material3.ColorScheme
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.hereip.herelist.data.DemoTracks
+import com.hereip.herelist.auth.YouTubeAccountSession
+import com.hereip.herelist.auth.YouTubeSignInDialog
+import com.hereip.herelist.auth.clearPlatformYouTubeCookies
+import com.hereip.herelist.auth.currentEpochMillis
+import com.hereip.herelist.data.BrowsePlaylistData
+import com.hereip.herelist.data.HomeCardItem
+import com.hereip.herelist.data.HomeFeedData
 import com.hereip.herelist.data.Track
+import com.hereip.herelist.data.UserPlaylist
+import com.hereip.herelist.network.NetworkImageCache
+import com.hereip.herelist.network.YouTubeMusicClient
+import com.hereip.herelist.offline.OfflineDownloadManager
+import com.hereip.herelist.offline.PlatformOfflineStorage
+import com.hereip.herelist.platform.BindPlatformContext
+import com.hereip.herelist.platform.PlatformBackHandler
+import com.hereip.herelist.platform.SyncPlatformSystemBars
+import com.hereip.herelist.platform.rememberIsAppInForeground
+import com.hereip.herelist.player.PlayerController
+import com.hereip.herelist.settings.AppSettings
+import com.hereip.herelist.settings.ColorSourceMode
+import com.hereip.herelist.settings.ThemeMode
+import com.hereip.herelist.storage.AppStateRepository
+import com.hereip.herelist.storage.PersistedAppState
+import com.hereip.herelist.theme.Md3ExpressiveBackdrop
+import com.hereip.herelist.theme.Md3PaletteGenerator
+import com.hereip.herelist.theme.isPlatformSystemInDarkTheme
+import com.hereip.herelist.theme.rememberPlatformWallpaperColorScheme
+import com.hereip.herelist.ui.BrowseCollectionSheet
+import com.hereip.herelist.ui.FullScreenPlayerSheet
+import com.hereip.herelist.ui.HomeScreen
+import com.hereip.herelist.ui.KonataRunnerOverlay
+import com.hereip.herelist.ui.LibraryScreen
+import com.hereip.herelist.ui.MiniPlayer
+import com.hereip.herelist.ui.OnboardingScreen
+import com.hereip.herelist.ui.SearchScreen
+import com.hereip.herelist.ui.SettingsFocusSection
+import com.hereip.herelist.ui.SettingsScreen
+import kotlinx.coroutines.launch
 
-private val HereListDarkColorScheme: ColorScheme = darkColorScheme(
-    primary = Color(0xFFB8C4FF),
-    onPrimary = Color(0xFF18234D),
-    secondary = Color(0xFFB7C9C7),
-    background = Color(0xFF101116),
-    surface = Color(0xFF191B22),
-    surfaceVariant = Color(0xFF292C35),
-    onSurface = Color(0xFFE4E1E9),
-    onSurfaceVariant = Color(0xFFC4C5D0)
-)
-
-private val HereListLightColorScheme: ColorScheme = lightColorScheme(
-    primary = Color(0xFF344B9A),
-    onPrimary = Color.White,
-    secondary = Color(0xFF526A68),
-    background = Color(0xFFF7F7FA),
-    surface = Color(0xFFFFFFFF),
-    surfaceVariant = Color(0xFFE9EAF0),
-    onSurface = Color(0xFF191A20),
-    onSurfaceVariant = Color(0xFF5E606B)
-)
+private enum class AppTab(val title: String) {
+    HOME("Главная"),
+    SEARCH("Поиск"),
+    LIBRARY("Библиотека")
+}
 
 @Composable
 fun App() {
-    var isDarkTheme by remember { mutableStateOf(true) }
-    var accentColor by remember { mutableStateOf(Color(0xFFB8C4FF)) }
-    var animationsEnabled by remember { mutableStateOf(true) }
-    val baseColorScheme = if (isDarkTheme) HereListDarkColorScheme else HereListLightColorScheme
-    val colorScheme = baseColorScheme.copy(primary = accentColor)
+    BindPlatformContext()
 
-    MaterialTheme(colorScheme = colorScheme) {
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    var persistedState by remember { mutableStateOf(AppStateRepository.load()) }
+    var showOnboardingWizard by remember { mutableStateOf(!persistedState.onboardingCompleted) }
+    var selectedTab by remember { mutableStateOf(AppTab.HOME) }
+    var showPlayerSheet by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
+    var settingsFocusSection by remember { mutableStateOf(SettingsFocusSection.ALL) }
+    var showYouTubeSignIn by remember { mutableStateOf(false) }
+    var isRefreshingAccount by remember { mutableStateOf(false) }
+    var developerTapCount by remember { mutableIntStateOf(0) }
+    var konataActive by remember { mutableStateOf(false) }
+
+    var homeFeed by remember { mutableStateOf(HomeFeedData()) }
+    var userPlaylists by remember { mutableStateOf<List<HomeCardItem>>(emptyList()) }
+    var selectedChipParams by remember { mutableStateOf<String?>(null) }
+    var homeRefreshNonce by remember { mutableIntStateOf(0) }
+    var isLoadingHomeFeed by remember { mutableStateOf(true) }
+    var homeFeedError by remember { mutableStateOf<String?>(null) }
+
+    var showCollectionSheet by remember { mutableStateOf(false) }
+    var isLoadingCollection by remember { mutableStateOf(false) }
+    var collectionError by remember { mutableStateOf<String?>(null) }
+    var activeCollection by remember { mutableStateOf<BrowsePlaylistData?>(null) }
+
+    var showCreatePlaylistDialog by remember { mutableStateOf(false) }
+    var trackToAddToPlaylist by remember { mutableStateOf<Track?>(null) }
+
+    fun commitState(transform: (PersistedAppState) -> PersistedAppState) {
+        val next = transform(persistedState)
+        persistedState = next
+        AppStateRepository.save(next)
+    }
+
+    val offlineDownloadManager = remember { OfflineDownloadManager(scope) }
+
+    val playerController = remember {
+        PlayerController(
+            scope = scope,
+            offlinePathProvider = { trackId ->
+                persistedState.downloadedTracks.firstOrNull { it.track.id == trackId }?.localFilePath
+            },
+            onRecordTrackPlayed = { played ->
+                commitState { st ->
+                    val updated = (listOf(played) + st.recentTracks.filterNot { it.id == played.id }).take(30)
+                    st.copy(recentTracks = updated)
+                }
+            }
+        )
+    }
+
+    DisposableEffect(playerController) {
+        onDispose { playerController.release() }
+    }
+
+    val isAppInForeground = rememberIsAppInForeground()
+    LaunchedEffect(isAppInForeground) {
+        playerController.setUiActive(isAppInForeground)
+    }
+
+    // Handle system Back button cleanly instead of exiting the app
+    val canHandleBack = showYouTubeSignIn ||
+        showCreatePlaylistDialog ||
+        trackToAddToPlaylist != null ||
+        showPlayerSheet ||
+        showSettings ||
+        showCollectionSheet ||
+        selectedTab != AppTab.HOME
+
+    PlatformBackHandler(enabled = canHandleBack && !showOnboardingWizard) {
+        when {
+            showYouTubeSignIn -> showYouTubeSignIn = false
+            showCreatePlaylistDialog -> showCreatePlaylistDialog = false
+            trackToAddToPlaylist != null -> trackToAddToPlaylist = null
+            showPlayerSheet -> showPlayerSheet = false
+            showSettings -> showSettings = false
+            showCollectionSheet -> showCollectionSheet = false
+            selectedTab != AppTab.HOME -> selectedTab = AppTab.HOME
+        }
+    }
+
+    LaunchedEffect(persistedState.settings, persistedState.accountSession) {
+        playerController.syncConfig(persistedState.settings, persistedState.accountSession)
+    }
+
+    LaunchedEffect(persistedState.accountSession, selectedChipParams, homeRefreshNonce) {
+        isLoadingHomeFeed = true
+        homeFeedError = null
+        YouTubeMusicClient.fetchHomeFeed(
+            session = persistedState.accountSession,
+            params = selectedChipParams
+        ).onSuccess { data ->
+            homeFeed = data
+        }.onFailure { err ->
+            homeFeedError = err.message ?: "Ошибка подключения к YouTube Music"
+        }
+        if (persistedState.accountSession.isSignedIn) {
+            YouTubeMusicClient.fetchUserPlaylists(persistedState.accountSession)
+                .onSuccess { playlists -> userPlaylists = playlists }
+        } else {
+            userPlaylists = emptyList()
+        }
+        isLoadingHomeFeed = false
+    }
+
+    val systemDark = isPlatformSystemInDarkTheme()
+    val isDarkTheme = when (persistedState.settings.appearance.themeMode) {
+        ThemeMode.SYSTEM -> systemDark
+        ThemeMode.DARK -> true
+        ThemeMode.LIGHT -> false
+    }
+    SyncPlatformSystemBars(isDarkTheme)
+
+    val wallpaperColorScheme = rememberPlatformWallpaperColorScheme(isDarkTheme)
+    val activeColorScheme = resolveAppColorScheme(
+        settings = persistedState.settings,
+        isDarkTheme = isDarkTheme,
+        wallpaperScheme = wallpaperColorScheme,
+        currentTrack = playerController.currentTrack
+    )
+
+    val favoriteIds = remember(persistedState.favoriteTracks) {
+        persistedState.favoriteTracks.map { it.id }.toSet()
+    }
+    val downloadedIds = remember(persistedState.downloadedTracks) {
+        persistedState.downloadedTracks
+            .filter { PlatformOfflineStorage.exists(it.localFilePath) }
+            .map { it.track.id }
+            .toSet()
+    }
+
+    fun toggleFavorite(track: Track) {
+        val wasFavorite = persistedState.favoriteTracks.any { it.id == track.id }
+        val nowFavorite = !wasFavorite
+        commitState { st ->
+            val nextFavs = if (wasFavorite) {
+                st.favoriteTracks.filterNot { it.id == track.id }
+            } else {
+                listOf(track) + st.favoriteTracks
+            }
+            st.copy(favoriteTracks = nextFavs)
+        }
+        scope.launch {
+            if (persistedState.accountSession.isSignedIn) {
+                YouTubeMusicClient.setTrackLiked(track.id, nowFavorite, persistedState.accountSession)
+            }
+            snackbarHostState.showSnackbar(
+                if (nowFavorite) "Добавлено в избранное: ${track.title}" else "Убрано из избранного: ${track.title}"
+            )
+        }
+    }
+
+    fun handleDownloadOrDelete(track: Track) {
+        val existing = persistedState.downloadedTracks.firstOrNull { it.track.id == track.id }
+        if (existing != null && PlatformOfflineStorage.exists(existing.localFilePath)) {
+            PlatformOfflineStorage.delete(existing.localFilePath)
+            commitState { st ->
+                st.copy(downloadedTracks = st.downloadedTracks.filterNot { it.track.id == track.id })
+            }
+            scope.launch { snackbarHostState.showSnackbar("Удалено из офлайн: ${track.title}") }
+            return
+        }
+
+        offlineDownloadManager.downloadTrack(
+            track = track,
+            session = persistedState.accountSession,
+            quality = persistedState.settings.player.audioQuality,
+            onComplete = { downloaded ->
+                commitState { st ->
+                    val filtered = st.downloadedTracks.filterNot { it.track.id == track.id }
+                    st.copy(downloadedTracks = listOf(downloaded) + filtered)
+                }
+                scope.launch { snackbarHostState.showSnackbar("Скачано для офлайн: ${track.title}") }
+            },
+            onError = { reason ->
+                scope.launch { snackbarHostState.showSnackbar("Скачивание недоступно: $reason") }
+            }
+        )
+    }
+
+    fun openHomeCard(card: HomeCardItem) {
+        val watchId = card.watchVideoId
+        if (!watchId.isNullOrBlank()) {
+            val singleTrack = Track(
+                id = watchId,
+                title = card.title,
+                artist = card.subtitle.ifBlank { "YouTube Music" },
+                album = card.title,
+                duration = "3:00",
+                durationMs = 180_000L,
+                thumbnailUrl = card.thumbnailUrl,
+                paletteColors = card.paletteColors
+            )
+            playerController.playTrack(singleTrack, listOf(singleTrack))
+            return
+        }
+
+        val browseId = card.browseId ?: return
+        showSettings = false
+        showCollectionSheet = true
+        isLoadingCollection = true
+        collectionError = null
+        activeCollection = BrowsePlaylistData(
+            title = card.title,
+            subtitle = card.subtitle,
+            thumbnailUrl = card.thumbnailUrl
+        )
+        scope.launch {
+            YouTubeMusicClient.fetchBrowseCollection(
+                browseId = browseId,
+                params = card.browseParams,
+                fallbackTitle = card.title,
+                fallbackSubtitle = card.subtitle,
+                fallbackThumb = card.thumbnailUrl,
+                session = persistedState.accountSession
+            ).onSuccess { data ->
+                activeCollection = data
+            }.onFailure { err ->
+                collectionError = err.message ?: "Не удалось загрузить подборку"
+            }
+            isLoadingCollection = false
+        }
+    }
+
+    fun openLocalPlaylist(playlist: UserPlaylist) {
+        showSettings = false
+        showCollectionSheet = true
+        isLoadingCollection = false
+        collectionError = null
+        activeCollection = BrowsePlaylistData(
+            title = playlist.title,
+            subtitle = "Локальный плейлист • ${playlist.tracks.size} треков",
+            thumbnailUrl = playlist.tracks.firstOrNull()?.thumbnailUrl,
+            tracks = playlist.tracks
+        )
+    }
+
+    fun verifyAndSaveSession(cookieHeader: String, sapisid: String) {
+        scope.launch {
+            isRefreshingAccount = true
+            val pending = YouTubeAccountSession(
+                isSignedIn = true,
+                cookieHeader = cookieHeader,
+                sapisid = sapisid
+            )
+            val result = YouTubeMusicClient.fetchAccountInfo(pending)
+            result.onSuccess { verified ->
+                commitState { it.copy(accountSession = verified) }
+                homeRefreshNonce += 1
+                snackbarHostState.showSnackbar("Вход выполнен: ${verified.accountName}")
+            }.onFailure { err ->
+                commitState {
+                    it.copy(
+                        accountSession = pending.copy(
+                            accountName = "Аккаунт YouTube (локально)",
+                            statusNote = err.message ?: "Не удалось проверить профиль онлайн"
+                        )
+                    )
+                }
+                snackbarHostState.showSnackbar("Cookie сохранены; проверка профиля: ${err.message}")
+            }
+            isRefreshingAccount = false
+        }
+    }
+
+    fun refreshAccount() {
+        val current = persistedState.accountSession
+        if (!current.isSignedIn) return
+        scope.launch {
+            isRefreshingAccount = true
+            YouTubeMusicClient.fetchAccountInfo(current)
+                .onSuccess { verified ->
+                    commitState { it.copy(accountSession = verified) }
+                    homeRefreshNonce += 1
+                    snackbarHostState.showSnackbar(verified.statusNote)
+                }
+                .onFailure { err ->
+                    snackbarHostState.showSnackbar("Ошибка обновления: ${err.message}")
+                }
+            isRefreshingAccount = false
+        }
+    }
+
+    fun signOut() {
+        clearPlatformYouTubeCookies()
+        commitState { it.copy(accountSession = YouTubeAccountSession()) }
+        userPlaylists = emptyList()
+        homeRefreshNonce += 1
+        scope.launch { snackbarHostState.showSnackbar("Вы вышли из аккаунта YouTube") }
+    }
+
+    val showMiniPlayer = !showPlayerSheet
+
+    MaterialTheme(colorScheme = activeColorScheme) {
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.background
         ) {
-            MusicHomeScreen(
-                isDarkTheme = isDarkTheme,
-                onToggleTheme = { isDarkTheme = !isDarkTheme },
-                accentColor = accentColor,
-                onAccentColorChange = { accentColor = it },
-                animationsEnabled = animationsEnabled,
-                onAnimationsChange = { animationsEnabled = it }
-            )
-        }
-    }
-}
-
-@Composable
-private fun MusicHomeScreen(
-    isDarkTheme: Boolean,
-    onToggleTheme: () -> Unit,
-    accentColor: Color,
-    onAccentColorChange: (Color) -> Unit,
-    animationsEnabled: Boolean,
-    onAnimationsChange: (Boolean) -> Unit
-) {
-    var showSettings by remember { mutableStateOf(false) }
-    var selectedTab by remember { mutableStateOf("Главная") }
-    var searchQuery by remember { mutableStateOf("") }
-    var currentTrack by remember { mutableStateOf<Track?>(null) }
-
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val isWideScreen = maxWidth >= 760.dp
-
-        Row(modifier = Modifier.fillMaxSize()) {
-            if (isWideScreen) {
-                SideNavigation(
-                    selectedTab = selectedTab,
-                    onTabSelected = { selectedTab = it }
+            Box(modifier = Modifier.fillMaxSize()) {
+                Md3ExpressiveBackdrop(
+                    enabled = persistedState.settings.appearance.backgroundShapesEnabled,
+                    opacity = persistedState.settings.appearance.backgroundShapesOpacity,
+                    animationsEnabled = persistedState.settings.appearance.animationsEnabled && isAppInForeground
                 )
-            }
 
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = if (isWideScreen) 32.dp else 20.dp)
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val isWideScreen = maxWidth >= 760.dp
+
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        if (isWideScreen) {
+                            NavigationRail(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.88f),
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .statusBarsPadding()
+                            ) {
+                                Spacer(Modifier.height(16.dp))
+                                AppTab.entries.forEach { tab ->
+                                    NavigationRailItem(
+                                        selected = selectedTab == tab && !showSettings && !showCollectionSheet,
+                                        onClick = {
+                                            showSettings = false
+                                            showCollectionSheet = false
+                                            selectedTab = tab
+                                        },
+                                        icon = { TabIcon(tab) },
+                                        label = { Text(tab.title) }
+                                    )
+                                }
+                                Spacer(Modifier.weight(1f))
+                                NavigationRailItem(
+                                    selected = showSettings,
+                                    onClick = {
+                                        settingsFocusSection = SettingsFocusSection.ALL
+                                        showSettings = true
+                                    },
+                                    icon = { Icon(Icons.Rounded.Settings, contentDescription = "Настройки") },
+                                    label = { Text("Настройки") }
+                                )
+                                Spacer(Modifier.height(12.dp))
+                            }
+                        }
+
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .statusBarsPadding()
+                        ) {
+                            // Main workspace area (Home/Search/Library + overlays like Collection & Settings)
+                            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                when (selectedTab) {
+                                    AppTab.HOME -> HomeScreen(
+                                        isWideScreen = isWideScreen,
+                                        session = persistedState.accountSession,
+                                        homeSettings = persistedState.settings.home,
+                                        homeFeed = homeFeed,
+                                        userPlaylists = userPlaylists,
+                                        localPlaylists = persistedState.localPlaylists,
+                                        selectedChipParams = selectedChipParams,
+                                        isLoadingFeed = isLoadingHomeFeed,
+                                        feedError = homeFeedError,
+                                        isRefreshingAccount = isRefreshingAccount,
+                                        currentTrack = playerController.currentTrack,
+                                        isPlaying = playerController.isPlaying,
+                                        favoriteIds = favoriteIds,
+                                        downloadedIds = downloadedIds,
+                                        downloadProgress = offlineDownloadManager.progressByTrackId,
+                                        onSelectChip = { selectedChipParams = it },
+                                        onRefreshFeed = { homeRefreshNonce += 1 },
+                                        onOpenLibrary = {
+                                            showSettings = false
+                                            showCollectionSheet = false
+                                            selectedTab = AppTab.LIBRARY
+                                        },
+                                        onOpenSettings = {
+                                            settingsFocusSection = SettingsFocusSection.ALL
+                                            showSettings = true
+                                        },
+                                        onSignInClick = { showYouTubeSignIn = true },
+                                        onRefreshAccount = ::refreshAccount,
+                                        onSignOutClick = ::signOut,
+                                        onOpenCard = ::openHomeCard,
+                                        onOpenLocalPlaylist = ::openLocalPlaylist,
+                                        onCreatePlaylist = { showCreatePlaylistDialog = true },
+                                        onPlayTrack = { track, q -> playerController.playTrack(track, q) },
+                                        onToggleFavorite = ::toggleFavorite,
+                                        onDownloadOrDelete = ::handleDownloadOrDelete,
+                                        onAddToQueue = { track ->
+                                            playerController.addToQueue(track)
+                                            scope.launch { snackbarHostState.showSnackbar("Добавлено в очередь: ${track.title}") }
+                                        }
+                                    )
+
+                                    AppTab.SEARCH -> SearchScreen(
+                                        isWideScreen = isWideScreen,
+                                        session = persistedState.accountSession,
+                                        currentTrack = playerController.currentTrack,
+                                        isPlaying = playerController.isPlaying,
+                                        favoriteIds = favoriteIds,
+                                        downloadedIds = downloadedIds,
+                                        downloadProgress = offlineDownloadManager.progressByTrackId,
+                                        showQueueButton = persistedState.settings.home.showQueueButtonOnTracks,
+                                        onPlayTrack = { track, q -> playerController.playTrack(track, q) },
+                                        onToggleFavorite = ::toggleFavorite,
+                                        onDownloadOrDelete = ::handleDownloadOrDelete,
+                                        onAddToQueue = { track ->
+                                            playerController.addToQueue(track)
+                                            scope.launch { snackbarHostState.showSnackbar("Добавлено в очередь: ${track.title}") }
+                                        }
+                                    )
+
+                                    AppTab.LIBRARY -> LibraryScreen(
+                                        isWideScreen = isWideScreen,
+                                        userPlaylists = userPlaylists,
+                                        localPlaylists = persistedState.localPlaylists,
+                                        favoriteTracks = persistedState.favoriteTracks,
+                                        downloadedTracks = persistedState.downloadedTracks,
+                                        recentTracks = persistedState.recentTracks,
+                                        queue = playerController.queue,
+                                        currentTrack = playerController.currentTrack,
+                                        isPlaying = playerController.isPlaying,
+                                        favoriteIds = favoriteIds,
+                                        downloadedIds = downloadedIds,
+                                        downloadProgress = offlineDownloadManager.progressByTrackId,
+                                        showQueueButton = persistedState.settings.home.showQueueButtonOnTracks,
+                                        onCreatePlaylist = { showCreatePlaylistDialog = true },
+                                        onOpenCard = ::openHomeCard,
+                                        onOpenLocalPlaylist = ::openLocalPlaylist,
+                                        onPlayTrack = { track, q -> playerController.playTrack(track, q) },
+                                        onToggleFavorite = ::toggleFavorite,
+                                        onDownloadOrDelete = ::handleDownloadOrDelete,
+                                        onAddToQueue = { track ->
+                                            playerController.addToQueue(track)
+                                            scope.launch { snackbarHostState.showSnackbar("Добавлено в очередь: ${track.title}") }
+                                        }
+                                    )
+                                }
+
+                                androidx.compose.animation.AnimatedVisibility(
+                                    visible = showCollectionSheet && !showSettings,
+                                    enter = slideInVertically { it / 2 } + fadeIn(),
+                                    exit = slideOutVertically { it / 2 } + fadeOut()
+                                ) {
+                                    BrowseCollectionSheet(
+                                        isLoading = isLoadingCollection,
+                                        error = collectionError,
+                                        collection = activeCollection,
+                                        currentTrack = playerController.currentTrack,
+                                        isPlaying = playerController.isPlaying,
+                                        favoriteIds = favoriteIds,
+                                        downloadedIds = downloadedIds,
+                                        downloadProgress = offlineDownloadManager.progressByTrackId,
+                                        showQueueButton = persistedState.settings.home.showQueueButtonOnTracks,
+                                        onPlayTrack = { track, q -> playerController.playTrack(track, q) },
+                                        onToggleFavorite = ::toggleFavorite,
+                                        onDownloadOrDelete = ::handleDownloadOrDelete,
+                                        onAddToQueue = { track ->
+                                            playerController.addToQueue(track)
+                                            scope.launch { snackbarHostState.showSnackbar("Добавлено в очередь: ${track.title}") }
+                                        },
+                                        onClose = { showCollectionSheet = false }
+                                    )
+                                }
+
+                                androidx.compose.animation.AnimatedVisibility(
+                                    visible = showSettings,
+                                    enter = slideInVertically { it / 2 } + fadeIn(),
+                                    exit = slideOutVertically { it / 2 } + fadeOut()
+                                ) {
+                                    SettingsScreen(
+                                        settings = persistedState.settings,
+                                        session = persistedState.accountSession,
+                                        isRefreshingAccount = isRefreshingAccount,
+                                        focusSection = settingsFocusSection,
+                                        wallpaperPaletteAvailable = wallpaperColorScheme != null,
+                                        konataActive = konataActive,
+                                        onDeveloperTap = {
+                                            developerTapCount += 1
+                                            if (developerTapCount >= 5) {
+                                                developerTapCount = 0
+                                                konataActive = !konataActive
+                                                scope.launch {
+                                                    snackbarHostState.showSnackbar(
+                                                        if (konataActive) "Пасхалка: Коната вышла погулять!" else "Коната пошла спать"
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        onUpdateSettings = { updated ->
+                                            commitState { it.copy(settings = updated) }
+                                        },
+                                        onSignInClick = { showYouTubeSignIn = true },
+                                        onRefreshAccount = ::refreshAccount,
+                                        onSignOutClick = ::signOut,
+                                        onClearImageCache = {
+                                            NetworkImageCache.clear()
+                                            scope.launch { snackbarHostState.showSnackbar("Кэш обложек очищен") }
+                                        },
+                                        onResetSettings = {
+                                            persistedState = AppStateRepository.resetSettingsOnly(persistedState)
+                                            scope.launch { snackbarHostState.showSnackbar("Настройки сброшены") }
+                                        },
+                                        onOpenOnboarding = { showOnboardingWizard = true },
+                                        onClose = { showSettings = false }
+                                    )
+                                }
+                            }
+
+                            // MiniPlayer stays visible everywhere (Home, Search, Library, Collections, Settings)
+                            if (showMiniPlayer) {
+                                MiniPlayer(
+                                    controller = playerController,
+                                    isFavorite = playerController.currentTrack?.id in favoriteIds,
+                                    animationsEnabled = persistedState.settings.appearance.animationsEnabled,
+                                    onToggleFavorite = { playerController.currentTrack?.let(::toggleFavorite) },
+                                    onExpand = { showPlayerSheet = true },
+                                    modifier = if (isWideScreen || showSettings || showCollectionSheet) {
+                                        Modifier.navigationBarsPadding()
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                            }
+
+                            if (!isWideScreen && !showSettings && !showCollectionSheet) {
+                                NavigationBar(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.94f),
+                                    modifier = Modifier.navigationBarsPadding()
+                                ) {
+                                    AppTab.entries.forEach { tab ->
+                                        NavigationBarItem(
+                                            selected = selectedTab == tab,
+                                            onClick = { selectedTab = tab },
+                                            icon = { TabIcon(tab) },
+                                            label = { Text(tab.title) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = showPlayerSheet,
+                    enter = slideInVertically { it } + fadeIn(),
+                    exit = slideOutVertically { it } + fadeOut()
                 ) {
-                    Spacer(Modifier.height(24.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column {
-                            Text(
-                                text = "HereList",
-                                style = MaterialTheme.typography.headlineMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Твоя музыка. Твоё пространство.",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                        }
-                        IconButton(onClick = { showSettings = true }) {
-                            Text(
-                                text = "⚙",
-                                color = MaterialTheme.colorScheme.primary,
-                                fontSize = 23.sp
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.height(24.dp))
-
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        shape = RoundedCornerShape(18.dp),
-                        placeholder = { Text("Треки, исполнители и альбомы") },
-                        label = { Text("Поиск") }
-                    )
-
-                    Spacer(Modifier.height(28.dp))
-
-                    SectionTitle("Подборка для знакомства")
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        AlbumCard(
-                            title = "Night Drive",
-                            subtitle = "Электроника",
-                            colors = listOf(Color(0xFF343B68), Color(0xFF171A2C)),
-                            onClick = { currentTrack = DemoTracks[0] }
-                        )
-                        AlbumCard(
-                            title = "Blue Horizon",
-                            subtitle = "Спокойное настроение",
-                            colors = listOf(Color(0xFF285A68), Color(0xFF172B3A)),
-                            onClick = { currentTrack = DemoTracks[1] }
-                        )
-                        AlbumCard(
-                            title = "Afterglow",
-                            subtitle = "Вечерняя подборка",
-                            colors = listOf(Color(0xFF70465F), Color(0xFF2C1D36)),
-                            onClick = { currentTrack = DemoTracks[2] }
-                        )
-                    }
-
-                    Spacer(Modifier.height(28.dp))
-
-                    SectionTitle(if (searchQuery.isBlank()) "Треки для знакомства" else "Результаты поиска")
-                    val visibleTracks = DemoTracks.filter {
-                        it.title.contains(searchQuery, ignoreCase = true) ||
-                            it.artist.contains(searchQuery, ignoreCase = true)
-                    }
-
-                    if (visibleTracks.isEmpty()) {
-                        Text(
-                            text = "Ничего не найдено",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(vertical = 20.dp)
-                        )
-                    } else {
-                        visibleTracks.forEachIndexed { index, track ->
-                            TrackRow(
-                                track = track,
-                                index = index + 1,
-                                onClick = { currentTrack = track }
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.height(24.dp))
-                    Text(
-                        text = "Это демонстрационный интерфейс. Воспроизведение музыки пока не подключено.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(bottom = 20.dp)
+                    val activeTrack = playerController.currentTrack
+                    FullScreenPlayerSheet(
+                        controller = playerController,
+                        settings = persistedState.settings,
+                        isFavorite = activeTrack?.id in favoriteIds,
+                        isDownloaded = activeTrack?.id in downloadedIds,
+                        downloadProgress = activeTrack?.id?.let { offlineDownloadManager.progressByTrackId[it] },
+                        onToggleFavorite = { activeTrack?.let(::toggleFavorite) },
+                        onDownloadOrDelete = { activeTrack?.let(::handleDownloadOrDelete) },
+                        onAddToPlaylist = {
+                            if (activeTrack != null) {
+                                trackToAddToPlaylist = activeTrack
+                            }
+                        },
+                        onUpdateSettings = { updated ->
+                            commitState { it.copy(settings = updated) }
+                        },
+                        onOpenFullSettings = {
+                            settingsFocusSection = SettingsFocusSection.LYRICS
+                            showPlayerSheet = false
+                            showSettings = true
+                        },
+                        onClose = { showPlayerSheet = false }
                     )
                 }
 
-                MiniPlayer(
-                    track = currentTrack,
-                    modifier = Modifier.fillMaxWidth(),
-                    animationsEnabled = animationsEnabled
+                KonataRunnerOverlay(
+                    visible = konataActive && !showOnboardingWizard,
+                    isPlaying = playerController.isPlaying,
+                    isForeground = isAppInForeground,
+                    currentTrackTitle = playerController.currentTrack?.title,
+                    onDismiss = { konataActive = false },
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(bottom = if (showMiniPlayer) 72.dp else 8.dp)
                 )
 
-                if (!isWideScreen) {
-                    BottomNavigation(
-                        selectedTab = selectedTab,
-                        onTabSelected = { selectedTab = it }
+                AnimatedVisibility(
+                    visible = showOnboardingWizard,
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
+                    PlatformBackHandler(enabled = showOnboardingWizard && persistedState.onboardingCompleted) {
+                        showOnboardingWizard = false
+                    }
+                    OnboardingScreen(
+                        settings = persistedState.settings,
+                        session = persistedState.accountSession,
+                        wallpaperPaletteAvailable = wallpaperColorScheme != null,
+                        animationsActive = persistedState.settings.appearance.animationsEnabled && isAppInForeground,
+                        onUpdateSettings = { updated ->
+                            commitState { it.copy(settings = updated) }
+                        },
+                        onSignInClick = { showYouTubeSignIn = true },
+                        onComplete = {
+                            commitState { it.copy(onboardingCompleted = true) }
+                            showOnboardingWizard = false
+                        }
                     )
                 }
+
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 86.dp, start = 16.dp, end = 16.dp)
+                )
             }
         }
     }
 
-    if (showSettings) {
-        SettingsDialog(
-            isDarkTheme = isDarkTheme,
-            onToggleTheme = onToggleTheme,
-            accentColor = accentColor,
-            onAccentColorChange = onAccentColorChange,
-            animationsEnabled = animationsEnabled,
-            onAnimationsChange = onAnimationsChange,
-            onDismiss = { showSettings = false }
+    if (showYouTubeSignIn) {
+        YouTubeSignInDialog(
+            onCookiesCaptured = { cookieHeader, sapisid ->
+                showYouTubeSignIn = false
+                verifyAndSaveSession(cookieHeader, sapisid)
+            },
+            onDismiss = { showYouTubeSignIn = false }
+        )
+    }
+
+    if (showCreatePlaylistDialog) {
+        CreatePlaylistDialog(
+            onCreate = { title ->
+                val created = UserPlaylist(
+                    id = "local-${currentEpochMillis()}",
+                    title = title.trim()
+                )
+                commitState { st ->
+                    st.copy(localPlaylists = listOf(created) + st.localPlaylists)
+                }
+                showCreatePlaylistDialog = false
+                scope.launch { snackbarHostState.showSnackbar("Плейлист создан: ${created.title}") }
+            },
+            onDismiss = { showCreatePlaylistDialog = false }
+        )
+    }
+
+    trackToAddToPlaylist?.let { targetTrack ->
+        AddToPlaylistDialog(
+            track = targetTrack,
+            playlists = persistedState.localPlaylists,
+            onSelectPlaylist = { playlist ->
+                commitState { st ->
+                    val updated = st.localPlaylists.map { pl ->
+                        if (pl.id == playlist.id && pl.tracks.none { it.id == targetTrack.id }) {
+                            pl.copy(tracks = pl.tracks + targetTrack)
+                        } else {
+                            pl
+                        }
+                    }
+                    st.copy(localPlaylists = updated)
+                }
+                trackToAddToPlaylist = null
+                scope.launch { snackbarHostState.showSnackbar("Добавлено в «${playlist.title}»") }
+            },
+            onCreateNew = {
+                trackToAddToPlaylist = null
+                showCreatePlaylistDialog = true
+            },
+            onDismiss = { trackToAddToPlaylist = null }
         )
     }
 }
 
 @Composable
-private fun SettingsDialog(
-    isDarkTheme: Boolean,
-    onToggleTheme: () -> Unit,
-    accentColor: Color,
-    onAccentColorChange: (Color) -> Unit,
-    animationsEnabled: Boolean,
-    onAnimationsChange: (Boolean) -> Unit,
+private fun CreatePlaylistDialog(
+    onCreate: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var title by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Новый плейлист") },
+        text = {
+            OutlinedTextField(
+                value = title,
+                onValueChange = { title = it },
+                singleLine = true,
+                label = { Text("Название плейлиста") },
+                placeholder = { Text("Например: Вечерний микс") },
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = { onCreate(title) },
+                enabled = title.trim().isNotEmpty()
+            ) { Text("Создать") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Отмена") }
+        }
+    )
+}
+
+@Composable
+private fun AddToPlaylistDialog(
+    track: Track,
+    playlists: List<UserPlaylist>,
+    onSelectPlaylist: (UserPlaylist) -> Unit,
+    onCreateNew: () -> Unit,
     onDismiss: () -> Unit
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Настройки HereList") },
+        title = { Text("Добавить в плейлист") },
         text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Text("ВНЕШНИЙ ВИД", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Тёмная тема", fontWeight = FontWeight.Medium)
-                        Text("Переключение светлой и тёмной темы", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Switch(checked = isDarkTheme, onCheckedChange = { onToggleTheme() })
-                }
-                Text("Цвет оформления", fontWeight = FontWeight.Medium)
-                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    listOf(Color(0xFF344B9A), Color(0xFF8B5CF6), Color(0xFF16866A), Color(0xFFD05B78), Color(0xFFCC8735)).forEach { color ->
-                        Box(
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "${track.title} — ${track.artist}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (playlists.isEmpty()) {
+                    Text(
+                        text = "У вас пока нет локальных плейлистов.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                } else {
+                    playlists.forEach { pl ->
+                        Surface(
                             modifier = Modifier
-                                .size(30.dp)
-                                .background(color, RoundedCornerShape(50))
-                                .clickable { onAccentColorChange(color) },
-                            contentAlignment = Alignment.Center
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { onSelectPlaylist(pl) },
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh
                         ) {
-                            if (accentColor == color) Text("✓", color = Color.White, fontSize = 15.sp)
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(pl.title, fontWeight = FontWeight.Medium)
+                                Text(
+                                    "${pl.tracks.size}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
                         }
                     }
                 }
-                Text("АНИМАЦИИ", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Плавные переходы", fontWeight = FontWeight.Medium)
-                        Text("Анимация смены треков", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Switch(checked = animationsEnabled, onCheckedChange = onAnimationsChange)
-                }
-                Text("ВОСПРОИЗВЕДЕНИЕ", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                Text("Настройки плеера появятся после реализации воспроизведения.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("О ПРИЛОЖЕНИИ", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                Text("HereList", fontWeight = FontWeight.SemiBold)
-                Text("Версия: 0.1.0 (ранняя разработка)", style = MaterialTheme.typography.bodySmall)
-                Text("Открытый проект. Лицензия MIT.", style = MaterialTheme.typography.bodySmall)
-                Text("GitHub: github.com/hereip/HereList", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Готово") } }
+        confirmButton = {
+            TextButton(onClick = onCreateNew) { Text("+ Новый плейлист") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Закрыть") }
+        }
     )
 }
 
 @Composable
-private fun SideNavigation(
-    selectedTab: String,
-    onTabSelected: (String) -> Unit
-) {
-    NavigationRail(
-        containerColor = MaterialTheme.colorScheme.surface,
-        modifier = Modifier.fillMaxHeight()
-    ) {
-        Spacer(Modifier.height(20.dp))
-        NavigationRailItem(
-            selected = selectedTab == "Главная",
-            onClick = { onTabSelected("Главная") },
-            icon = { Text("⌂", fontSize = 22.sp) },
-            label = { Text("Главная") }
-        )
-        NavigationRailItem(
-            selected = selectedTab == "Поиск",
-            onClick = { onTabSelected("Поиск") },
-            icon = { Text("⌕", fontSize = 22.sp) },
-            label = { Text("Поиск") }
-        )
-        NavigationRailItem(
-            selected = selectedTab == "Медиатека",
-            onClick = { onTabSelected("Медиатека") },
-            icon = { Text("▤", fontSize = 22.sp) },
-            label = { Text("Медиатека") }
-        )
+private fun TabIcon(tab: AppTab) {
+    val icon = when (tab) {
+        AppTab.HOME -> Icons.Rounded.Home
+        AppTab.SEARCH -> Icons.Rounded.Search
+        AppTab.LIBRARY -> Icons.Rounded.LibraryMusic
     }
+    Icon(icon, contentDescription = tab.title)
 }
 
-@Composable
-private fun BottomNavigation(
-    selectedTab: String,
-    onTabSelected: (String) -> Unit
-) {
-    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-        val tabs = listOf("Главная" to "⌂", "Поиск" to "⌕", "Медиатека" to "▤")
-        tabs.forEach { (title, symbol) ->
-            NavigationBarItem(
-                selected = selectedTab == title,
-                onClick = { onTabSelected(title) },
-                icon = { Text(symbol, fontSize = 20.sp) },
-                label = { Text(title) }
-            )
+private fun resolveAppColorScheme(
+    settings: AppSettings,
+    isDarkTheme: Boolean,
+    wallpaperScheme: ColorScheme?,
+    currentTrack: Track?
+): ColorScheme {
+    val customSeed = Color(settings.appearance.customAccentArgb)
+    return when (settings.appearance.colorSourceMode) {
+        ColorSourceMode.WALLPAPER -> {
+            wallpaperScheme ?: Md3PaletteGenerator.createColorScheme(customSeed, isDarkTheme)
         }
-    }
-}
-
-@Composable
-private fun SectionTitle(title: String) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.titleLarge,
-        fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.padding(bottom = 14.dp)
-    )
-}
-
-@Composable
-private fun AlbumCard(
-    title: String,
-    subtitle: String,
-    colors: List<Color>,
-    onClick: () -> Unit
-) {
-    Card(
-        modifier = Modifier
-            .width(172.dp)
-            .animateContentSize(animationSpec = tween(durationMillis = 220))
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-    ) {
-        Column(modifier = Modifier.padding(10.dp)) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(132.dp)
-                    .background(
-                        brush = Brush.linearGradient(colors),
-                        shape = RoundedCornerShape(16.dp)
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "HL",
-                    color = Color.White.copy(alpha = 0.88f),
-                    fontSize = 36.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-            Spacer(Modifier.height(12.dp))
-            Text(title, fontWeight = FontWeight.SemiBold, maxLines = 1)
-            Text(
-                subtitle,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall,
-                maxLines = 1
-            )
+        ColorSourceMode.DYNAMIC_TRACK -> {
+            val trackSeed = currentTrack?.paletteColors?.firstOrNull()?.let { Color(it) } ?: customSeed
+            Md3PaletteGenerator.createColorScheme(trackSeed, isDarkTheme)
         }
-    }
-}
-
-@Composable
-private fun TrackRow(
-    track: Track,
-    index: Int,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .animateContentSize(animationSpec = tween(durationMillis = 180))
-            .clickable(onClick = onClick)
-            .padding(vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier
-                .size(48.dp)
-                .background(
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(12.dp)
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = index.toString(),
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.Bold
-            )
-        }
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(start = 14.dp)
-        ) {
-            Text(track.title, fontWeight = FontWeight.Medium, maxLines = 1)
-            Text(
-                text = track.artist,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall,
-                maxLines = 1
-            )
-        }
-        Text(
-            text = track.duration,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodySmall
-        )
-    }
-}
-
-@Composable
-private fun MiniPlayer(
-    track: Track?,
-    modifier: Modifier = Modifier,
-    animationsEnabled: Boolean
-) {
-    Surface(
-        modifier = modifier,
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 3.dp
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .background(
-                        MaterialTheme.colorScheme.surfaceVariant,
-                        RoundedCornerShape(12.dp)
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("HL", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-            }
-
-            Crossfade(
-                targetState = track,
-                animationSpec = tween(durationMillis = if (animationsEnabled) 220 else 0),
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 12.dp),
-                label = "mini-player-track"
-            ) { animatedTrack ->
-                Column {
-                    Text(
-                        text = animatedTrack?.title ?: "Ничего не воспроизводится",
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1
-                    )
-                    Text(
-                        text = animatedTrack?.artist ?: "Выбери трек из списка",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1
-                    )
-                }
-            }
-
-            IconButton(onClick = {}) {
-                Text("▶", color = MaterialTheme.colorScheme.primary, fontSize = 20.sp)
-            }
+        ColorSourceMode.CUSTOM -> {
+            Md3PaletteGenerator.createColorScheme(customSeed, isDarkTheme)
         }
     }
 }
