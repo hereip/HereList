@@ -67,6 +67,8 @@ HereList — единое кроссплатформенное приложен�
 
 Для воспроизведения музыки на Windows и Linux требуется `ffmpeg`/`ffplay` (`winget install Gyan.FFmpeg` на Windows или `sudo apt install ffmpeg` на Ubuntu/Debian). Для запуска `HereList-Linux-x64.jar` на Linux требуется Java 17+.
 
+В **Portable-версиях** (рядом с файлом `portable.txt`) настройки, авторизация и скачанные треки автоматически сохраняются в локальную папку `data/` рядом с приложением.
+
 ### Тесты
 
 ```powershell

@@ -1,5 +1,6 @@
 package com.hereip.herelist.offline
 
+import com.hereip.herelist.storage.DesktopAppDirs
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -7,7 +8,7 @@ import java.io.FileOutputStream
 actual object PlatformOfflineStorage {
     actual fun buildOfflineFilePath(trackId: String, extension: String): String {
         val safeId = trackId.replace(Regex("[^A-Za-z0-9_-]"), "_")
-        val dir = File(System.getProperty("user.home"), ".herelist/offline_audio")
+        val dir = File(DesktopAppDirs.resolveDataDir(), "offline_audio")
         if (!dir.exists()) dir.mkdirs()
         return File(dir, "$safeId.$extension").absolutePath
     }

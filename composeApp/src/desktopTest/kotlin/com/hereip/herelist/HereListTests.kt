@@ -16,6 +16,7 @@ import com.hereip.herelist.settings.AudioQuality
 import com.hereip.herelist.settings.PlayerSettings
 import com.hereip.herelist.stats.ListeningEvent
 import com.hereip.herelist.stats.ListeningStatsCalculator
+import com.hereip.herelist.storage.DesktopAppDirs
 import com.hereip.herelist.storage.PersistedAppState
 import com.hereip.herelist.theme.DesktopMatugenThemeManager
 import kotlinx.coroutines.CoroutineScope
@@ -507,6 +508,25 @@ class HereListTests {
         assertTrue(decoded.konataActive)
         assertTrue(decoded.boykisserActive)
         assertTrue(decoded.settings.player.openPlayerOnTrackStart)
+
+        val tempRoot = java.io.File(
+            System.getProperty("java.io.tmpdir"),
+            "herelist_portable_test_${java.util.UUID.randomUUID().toString().replace("-", "")}"
+        )
+        val appDir = java.io.File(tempRoot, "app")
+        val homeDir = java.io.File(tempRoot, "home")
+        appDir.mkdirs()
+        homeDir.mkdirs()
+        try {
+            val standardDir = DesktopAppDirs.resolveDataDir(appDirOverride = appDir, userHomeOverride = homeDir.absolutePath)
+            assertEquals(java.io.File(homeDir, ".herelist").absolutePath, standardDir.absolutePath)
+
+            java.io.File(appDir, "portable.txt").writeText("portable")
+            val portableDir = DesktopAppDirs.resolveDataDir(appDirOverride = appDir, userHomeOverride = homeDir.absolutePath)
+            assertEquals(java.io.File(appDir, "data").absolutePath, portableDir.absolutePath)
+        } finally {
+            runCatching { tempRoot.deleteRecursively() }
+        }
     }
 
     @Test
