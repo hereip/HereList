@@ -447,15 +447,22 @@ fun App() {
                 homeRefreshNonce += 1
                 snackbarHostState.showSnackbar("Вход выполнен: ${verified.accountName}")
             }.onFailure { err ->
-                commitState {
-                    it.copy(
-                        accountSession = pending.copy(
-                            accountName = "Аккаунт YouTube (локально)",
-                            statusNote = err.message ?: "Не удалось проверить профиль онлайн"
+                val msg = err.message.orEmpty()
+                val cookiesRejected = msg.contains("не подходят", ignoreCase = true) ||
+                    msg.contains("устарели", ignoreCase = true)
+                if (cookiesRejected) {
+                    snackbarHostState.showSnackbar("Ошибка входа: $msg")
+                } else {
+                    commitState {
+                        it.copy(
+                            accountSession = pending.copy(
+                                accountName = "Аккаунт YouTube (локально)",
+                                statusNote = msg.ifBlank { "Не удалось проверить профиль онлайн" }
+                            )
                         )
-                    )
+                    }
+                    snackbarHostState.showSnackbar("Cookie сохранены; проверка профиля: $msg")
                 }
-                snackbarHostState.showSnackbar("Cookie сохранены; проверка профиля: ${err.message}")
             }
             isRefreshingAccount = false
         }

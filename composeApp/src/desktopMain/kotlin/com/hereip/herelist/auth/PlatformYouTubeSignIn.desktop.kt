@@ -45,10 +45,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import java.awt.Desktop
+import com.hereip.herelist.platform.openExternalUrl
 import java.awt.Toolkit
 import java.awt.datatransfer.DataFlavor
-import java.net.URI
 
 actual fun currentEpochMillis(): Long = System.currentTimeMillis()
 
@@ -182,13 +181,13 @@ actual fun YouTubeSignInDialog(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                text = "Авторизация как в Metrolist",
+                                text = "Вход через окно браузера",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "Откроется отдельное окно входа Google / YouTube Music. Просто войдите в свой аккаунт — программа сама дождётся завершения входа, заберёт данные сессии и закроет окно.",
+                                text = "Откроется отдельное окно браузера для входа в Google / YouTube Music. Просто войдите в свой аккаунт — программа сама дождётся завершения входа, заберёт данные сессии и закроет окно.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -266,13 +265,7 @@ actual fun YouTubeSignInDialog(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 FilledTonalButton(
-                                    onClick = {
-                                        runCatching {
-                                            if (Desktop.isDesktopSupported()) {
-                                                Desktop.getDesktop().browse(URI("https://music.youtube.com"))
-                                            }
-                                        }
-                                    }
+                                    onClick = { openExternalUrl("https://music.youtube.com") }
                                 ) {
                                     Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null)
                                     Text("  music.youtube.com")
@@ -338,7 +331,7 @@ actual fun YouTubeSignInDialog(
                                 if (parsed != null) {
                                     onCookiesCaptured(parsed.cookieHeader, parsed.sapisid)
                                 } else {
-                                    errorMessage = "Не удалось найти SAPISID или __Secure-3PAPISID. Проверьте вставленную строку."
+                                    errorMessage = "Вставленные cookie не подходят или скопированы не полностью. Откройте music.youtube.com, войдите в аккаунт и скопируйте полные заголовки, cURL или JSON."
                                 }
                             },
                             modifier = Modifier.weight(1.4f)

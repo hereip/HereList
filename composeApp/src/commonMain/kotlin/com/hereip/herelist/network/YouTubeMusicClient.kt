@@ -117,7 +117,7 @@ object YouTubeMusicClient {
                 val responseText = innerTube.accountMenu(YouTubeClient.WEB_REMIX).bodyAsText()
                 val root = json.parseToJsonElement(responseText).jsonObject
                 val header = findObjectByKey(root, "activeAccountHeaderRenderer")
-                    ?: error("Google не вернул профиль — возможно, cookie устарели")
+                    ?: error("Эти cookie не подходят или устарели — выполните вход на music.youtube.com заново")
 
                 val accountName = extractRunsText(header["accountName"])
                     ?.takeIf { it.isNotBlank() }

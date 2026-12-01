@@ -1,5 +1,6 @@
 package com.hereip.herelist
 
+import com.hereip.herelist.auth.BrowserHostKind
 import com.hereip.herelist.auth.CookieParser
 import com.hereip.herelist.auth.DesktopWebViewSignInSession
 import com.hereip.herelist.auth.SapisidAuth
@@ -335,6 +336,18 @@ class HereListTests {
         assertEquals("yt_music_999/abc", parsed.sapisid)
         assertTrue(parsed.cookieHeader.contains("__Secure-3PSID=psid_token_123"))
         assertTrue(!parsed.cookieHeader.contains("ignored_other"))
+
+        // Firefox WebDriver BiDi storage.getCookies format: value is {"type":"string","value":"..."} and field is "expiry"
+        val firefoxBiDi = """
+            {"type":"success","id":3,"result":{"cookies":[
+              {"name":"SAPISID","value":{"type":"string","value":"ff_bidi_999/xyz"},"domain":".youtube.com","expiry":1999999999},
+              {"name":"__Secure-3PSID","value":{"type":"string","value":"ff_psid_abc"},"domain":".youtube.com","expiry":1999999999}
+            ]}}
+        """.trimIndent()
+        val parsedBiDi = DesktopWebViewSignInSession.parseCdpCookiesResponse(firefoxBiDi, requireLoginSidCookie = true)
+        assertNotNull(parsedBiDi)
+        assertEquals("ff_bidi_999/xyz", parsedBiDi.sapisid)
+        assertTrue(parsedBiDi.cookieHeader.contains("__Secure-3PSID=ff_psid_abc"))
     }
 
     @Test
@@ -382,7 +395,9 @@ class HereListTests {
 
     @Test
     fun edgeCdpWebSocketReadsCookiesFromJvmHttpClient() {
-        val exe = DesktopWebViewSignInSession.findWebViewHostExecutable() ?: return
+        val host = DesktopWebViewSignInSession.findWebViewHost() ?: return
+        if (host.kind != BrowserHostKind.CHROMIUM) return
+        val exe = host.executable
         val port = java.net.ServerSocket(0).use { it.localPort }
         val tmpDir = java.io.File(
             System.getProperty("java.io.tmpdir"),
