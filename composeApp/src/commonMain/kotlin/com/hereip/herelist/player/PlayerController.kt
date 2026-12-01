@@ -33,7 +33,8 @@ enum class RepeatMode(val label: String) {
 class PlayerController(
     private val scope: CoroutineScope,
     private val offlinePathProvider: (String) -> String?,
-    private val onRecordTrackPlayed: (Track) -> Unit
+    private val onRecordTrackPlayed: (Track) -> Unit,
+    private val onRecordListeningDuration: (Track, Long) -> Unit = { _, _ -> }
 ) {
     private val audioPlayer = createPlatformAudioPlayer()
 
@@ -80,6 +81,8 @@ class PlayerController(
     private var lyricsJob: Job? = null
     private var lastHandledCompletionId: String? = null
     private var streamLoadFailed: Boolean = false
+    private var pendingListenedTrack: Track? = null
+    private var pendingListenedMs: Long = 0L
     private var uiActive: Boolean = true
     private var currentSettings = AppSettings()
     private var currentSession = YouTubeAccountSession()
@@ -105,7 +108,19 @@ class PlayerController(
         if (oldNorm != settings.player.normalizeVolume) audioPlayer.setNormalizeVolume(settings.player.normalizeVolume)
     }
 
+    private fun flushListenedDuration(minThresholdMs: Long = 1_000L) {
+        val tracked = pendingListenedTrack ?: return
+        val accumulated = pendingListenedMs
+        if (accumulated >= minThresholdMs) {
+            pendingListenedMs = 0L
+            onRecordListeningDuration(tracked, accumulated)
+        }
+    }
+
     fun playTrack(track: Track, sourceQueue: List<Track> = queue) {
+        flushListenedDuration()
+        pendingListenedTrack = track
+        pendingListenedMs = 0L
         val normalizedQueue = if (sourceQueue.any { it.id == track.id }) {
             sourceQueue
         } else {
@@ -133,6 +148,7 @@ class PlayerController(
             return
         }
         if (isPlaying) {
+            flushListenedDuration()
             audioPlayer.pause()
             isPlaying = false
         } else {
@@ -158,9 +174,14 @@ class PlayerController(
         } else {
             return
         }
+        flushListenedDuration()
         currentIndex = nextIndex
         lastHandledCompletionId = null
-        currentTrack?.let(onRecordTrackPlayed)
+        currentTrack?.let {
+            pendingListenedTrack = it
+            pendingListenedMs = 0L
+            onRecordTrackPlayed(it)
+        }
         loadCurrentTrack(autoPlay = true)
     }
 
@@ -177,9 +198,14 @@ class PlayerController(
         } else {
             0
         }
+        flushListenedDuration()
         currentIndex = prevIndex
         lastHandledCompletionId = null
-        currentTrack?.let(onRecordTrackPlayed)
+        currentTrack?.let {
+            pendingListenedTrack = it
+            pendingListenedMs = 0L
+            onRecordTrackPlayed(it)
+        }
         loadCurrentTrack(autoPlay = true)
     }
 
@@ -329,6 +355,22 @@ class PlayerController(
                     if (snap.statusMessage.isNotBlank() && currentTrack != null && snap.statusMessage != "Выберите трек" && statusMessage != snap.statusMessage) {
                         statusMessage = snap.statusMessage
                     }
+                    if (isPlaying) {
+                        val activeTrack = currentTrack
+                        if (activeTrack != null) {
+                            if (pendingListenedTrack?.id != activeTrack.id) {
+                                flushListenedDuration()
+                                pendingListenedTrack = activeTrack
+                                pendingListenedMs = 0L
+                            }
+                            pendingListenedMs += intervalMs
+                            if (pendingListenedMs >= 5_000L) {
+                                flushListenedDuration(minThresholdMs = 5_000L)
+                            }
+                        }
+                    } else if (pendingListenedMs >= 1_000L) {
+                        flushListenedDuration()
+                    }
                 }
 
                 sleepTimerRemainingMs?.let { rem ->
@@ -355,9 +397,11 @@ class PlayerController(
     }
 
     private fun handleTrackCompleted() {
+        flushListenedDuration()
         when (repeatMode) {
             RepeatMode.ONE -> {
                 lastHandledCompletionId = null
+                currentTrack?.let(onRecordTrackPlayed)
                 loadCurrentTrack(autoPlay = true)
             }
             RepeatMode.ALL -> skipNext()
@@ -372,6 +416,7 @@ class PlayerController(
     }
 
     fun release() {
+        flushListenedDuration()
         tickerJob?.cancel()
         playJob?.cancel()
         lyricsJob?.cancel()

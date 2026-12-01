@@ -5,6 +5,7 @@ import com.hereip.herelist.data.DownloadedTrack
 import com.hereip.herelist.data.Track
 import com.hereip.herelist.data.UserPlaylist
 import com.hereip.herelist.settings.AppSettings
+import com.hereip.herelist.stats.ListeningEvent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -20,6 +21,7 @@ data class PersistedAppState(
     val onboardingCompleted: Boolean = false,
     val favoriteTracks: List<Track> = emptyList(),
     val recentTracks: List<Track> = emptyList(),
+    val listeningHistory: List<ListeningEvent> = emptyList(),
     val downloadedTracks: List<DownloadedTrack> = emptyList(),
     val localPlaylists: List<UserPlaylist> = emptyList()
 )

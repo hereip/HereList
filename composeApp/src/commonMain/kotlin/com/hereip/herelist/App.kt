@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Search
@@ -76,6 +77,7 @@ import com.hereip.herelist.player.PlayerController
 import com.hereip.herelist.settings.AppSettings
 import com.hereip.herelist.settings.ColorSourceMode
 import com.hereip.herelist.settings.ThemeMode
+import com.hereip.herelist.stats.ListeningStatsCalculator
 import com.hereip.herelist.storage.AppStateRepository
 import com.hereip.herelist.storage.PersistedAppState
 import com.hereip.herelist.theme.Md3ExpressiveBackdrop
@@ -92,12 +94,14 @@ import com.hereip.herelist.ui.OnboardingScreen
 import com.hereip.herelist.ui.SearchScreen
 import com.hereip.herelist.ui.SettingsFocusSection
 import com.hereip.herelist.ui.SettingsScreen
+import com.hereip.herelist.ui.StatsScreen
 import kotlinx.coroutines.launch
 
 private enum class AppTab(val title: String) {
     HOME("Главная"),
     SEARCH("Поиск"),
-    LIBRARY("Библиотека")
+    LIBRARY("Библиотека"),
+    STATS("Статистика")
 }
 
 @Composable
@@ -148,9 +152,24 @@ fun App() {
                 persistedState.downloadedTracks.firstOrNull { it.track.id == trackId }?.localFilePath
             },
             onRecordTrackPlayed = { played ->
+                val nowMs = currentEpochMillis()
                 commitState { st ->
                     val updated = (listOf(played) + st.recentTracks.filterNot { it.id == played.id }).take(30)
-                    st.copy(recentTracks = updated)
+                    val nextHistory = ListeningStatsCalculator.recordPlayStart(st.listeningHistory, played, nowMs)
+                    st.copy(recentTracks = updated, listeningHistory = nextHistory)
+                }
+            },
+            onRecordListeningDuration = { track, deltaMs ->
+                val nowMs = currentEpochMillis()
+                commitState { st ->
+                    st.copy(
+                        listeningHistory = ListeningStatsCalculator.addListenedDuration(
+                            st.listeningHistory,
+                            track,
+                            deltaMs,
+                            nowMs
+                        )
+                    )
                 }
             }
         )
@@ -542,6 +561,18 @@ fun App() {
                                             scope.launch { snackbarHostState.showSnackbar("Добавлено в очередь: ${track.title}") }
                                         }
                                     )
+
+                                    AppTab.STATS -> StatsScreen(
+                                        isWideScreen = isWideScreen,
+                                        listeningHistory = persistedState.listeningHistory,
+                                        currentTrack = playerController.currentTrack,
+                                        isPlaying = playerController.isPlaying,
+                                        onPlayTrack = { track, q -> playerController.playTrack(track, q) },
+                                        onClearStats = {
+                                            commitState { st -> st.copy(listeningHistory = emptyList()) }
+                                            scope.launch { snackbarHostState.showSnackbar("Статистика прослушиваний очищена") }
+                                        }
+                                    )
                                 }
 
                                 androidx.compose.animation.AnimatedVisibility(
@@ -876,6 +907,7 @@ private fun TabIcon(tab: AppTab) {
         AppTab.HOME -> Icons.Rounded.Home
         AppTab.SEARCH -> Icons.Rounded.Search
         AppTab.LIBRARY -> Icons.Rounded.LibraryMusic
+        AppTab.STATS -> Icons.Rounded.BarChart
     }
     Icon(icon, contentDescription = tab.title)
 }

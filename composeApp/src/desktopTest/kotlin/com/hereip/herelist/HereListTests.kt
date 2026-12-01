@@ -1,6 +1,7 @@
 package com.hereip.herelist
 
 import com.hereip.herelist.auth.CookieParser
+import com.hereip.herelist.auth.DesktopWebViewSignInSession
 import com.hereip.herelist.auth.SapisidAuth
 import com.hereip.herelist.auth.YouTubeAccountSession
 import com.hereip.herelist.data.Track
@@ -10,6 +11,8 @@ import com.hereip.herelist.network.StreamResolution
 import com.hereip.herelist.network.YouTubeMusicClient
 import com.hereip.herelist.player.createPlatformAudioPlayer
 import com.hereip.herelist.settings.AudioQuality
+import com.hereip.herelist.stats.ListeningEvent
+import com.hereip.herelist.stats.ListeningStatsCalculator
 import com.hereip.herelist.theme.DesktopMatugenThemeManager
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -17,6 +20,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class HereListTests {
@@ -285,6 +289,77 @@ class HereListTests {
             runCatching { server.close() }
             acceptThread.interrupt()
         }
+    }
+
+    @Test
+    fun parsesCdpCookiesForDesktopWebViewSignIn() {
+        val incompleteCdp = """
+            {"id":1,"result":{"cookies":[
+              {"name":"VISITOR_INFO1_LIVE","value":"abc","domain":".youtube.com","session":true},
+              {"name":"SAPISID","value":"123/xyz","domain":".youtube.com","session":true}
+            ]}}
+        """.trimIndent()
+        assertNull(
+            DesktopWebViewSignInSession.parseCdpCookiesResponse(incompleteCdp, requireLoginSidCookie = true),
+            "Should wait until SID/PSID cookie exists before auto-completing sign-in"
+        )
+
+        val validCdp = """
+            {"id":1,"result":{"cookies":[
+              {"name":"SAPISID","value":"google_old/1","domain":".google.com","session":true},
+              {"name":"SAPISID","value":"yt_music_999/abc","domain":".youtube.com","session":true},
+              {"name":"__Secure-3PSID","value":"psid_token_123","domain":".youtube.com","session":true},
+              {"name":"PREF","value":"ignored_other","domain":".example.com","session":true}
+            ]}}
+        """.trimIndent()
+        val parsed = DesktopWebViewSignInSession.parseCdpCookiesResponse(validCdp, requireLoginSidCookie = true)
+        assertNotNull(parsed)
+        assertEquals("yt_music_999/abc", parsed.sapisid)
+        assertTrue(parsed.cookieHeader.contains("__Secure-3PSID=psid_token_123"))
+        assertTrue(!parsed.cookieHeader.contains("ignored_other"))
+    }
+
+    @Test
+    fun computesWeeklyStatsForArtistsTracksAlbumsAndDailyBuckets() {
+        val nowMs = 1_764_590_400_000L // arbitrary fixed UTC timestamp
+        val dayMs = 24L * 60L * 60L * 1000L
+
+        val daft1 = Track("t1", "Veridis Quo", "Daft Punk", "Discovery", "5:45", 345_000L)
+        val daft2 = Track("t2", "Digital Love", "Daft Punk", "Discovery", "4:58", 298_000L)
+        val weeknd = Track("t3", "Blinding Lights", "The Weeknd", "After Hours", "3:20", 200_000L)
+        val genericSingle = Track("t4", "Live Clip", "M83", "YouTube Music", "3:10", 190_000L)
+
+        var history = emptyList<ListeningEvent>()
+        // 10 days ago (outside 7-day window — must be excluded)
+        history = ListeningStatsCalculator.recordPlayStart(history, weeknd, nowMs - 10 * dayMs)
+        history = ListeningStatsCalculator.addListenedDuration(history, weeknd, 600_000L, nowMs - 10 * dayMs)
+
+        // 5 days ago
+        history = ListeningStatsCalculator.recordPlayStart(history, daft1, nowMs - 5 * dayMs)
+        history = ListeningStatsCalculator.addListenedDuration(history, daft1, 180_000L, nowMs - 5 * dayMs)
+
+        // 2 days ago
+        history = ListeningStatsCalculator.recordPlayStart(history, daft2, nowMs - 2 * dayMs)
+        history = ListeningStatsCalculator.addListenedDuration(history, daft2, 120_000L, nowMs - 2 * dayMs)
+
+        // Today (repeat play + generic album track)
+        history = ListeningStatsCalculator.recordPlayStart(history, daft1, nowMs - 120_000L)
+        history = ListeningStatsCalculator.addListenedDuration(history, daft1, 90_000L, nowMs - 60_000L)
+        history = ListeningStatsCalculator.recordPlayStart(history, genericSingle, nowMs - 30_000L)
+
+        val summary = ListeningStatsCalculator.computeWeeklySummary(history, nowMs)
+        assertEquals(4, summary.totalPlays)
+        assertEquals(390_000L, summary.totalListenedMs)
+        assertEquals(2, summary.uniqueArtists)
+        assertEquals(3, summary.uniqueTracks)
+        assertEquals(1, summary.uniqueAlbums)
+        assertEquals(7, summary.dailyActivity.size)
+        assertEquals("Daft Punk", summary.topArtists.first().artist)
+        assertEquals(3, summary.topArtists.first().playCount)
+        assertEquals("t1", summary.topTracks.first().track.id)
+        assertEquals("Discovery", summary.topAlbums.first().album)
+        assertEquals(2, summary.topAlbums.first().uniqueTracksCount)
+        assertEquals("6 мин", ListeningStatsCalculator.formatDuration(390_000L))
     }
 
     private fun buildSilentWavBytes(durationSec: Int, sampleRate: Int = 22050): ByteArray {
